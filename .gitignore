@@ -1,0 +1,9 @@
+.env
+.ical-url
+.carto-key
+.dad-note.json
+.waves.json
+__pycache__/
+*.py[cod]
+*.bak*
+.DS_Store

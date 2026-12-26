@@ -1,0 +1,13 @@
+services:
+  wheres-dad:
+    build: .
+    container_name: wheres-dad
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+    environment:
+      - DATA_DIR=/data
