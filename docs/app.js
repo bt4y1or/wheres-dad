@@ -1,0 +1,932 @@
+const WORKER_URL = "https://wheres-dad-api.bt4y1or.workers.dev";
+const CFG_KEY = "wheres_dad_cfg_v1";
+
+const PILOT_FACTS = [
+  "🛫 Commercial jets cruise around 35,000 feet — higher than Mount Everest!",
+  "💨 At cruising speed, an airliner flies about 500 miles per hour — 7 times faster than a car on the highway!",
+  "☁️ The fluffy clouds you see from the ground are usually below where Dad flies — up high it's almost always sunny!",
+  "🧭 Pilots use a special alphabet so letters never sound alike: Alpha, Bravo, Charlie, Delta!",
+  "🌍 The Earth is 24,901 miles around — commercial pilots fly that distance several times every year!",
+  "📡 Airplanes broadcast their exact position every second using ADS-B radio signals — that's how this map tracks Dad live!",
+  "🛬 Every runway is numbered by its compass direction — Runway 27 points west (270 degrees)!",
+  "🌡️ Outside the airplane window at cruising altitude, the air is around -60°F — colder than the North Pole!",
+  "⛽ Jet fuel is specially formulated so it won't freeze even at -50°F high in the sky!",
+  "🔦 Those blinking red, green, and white lights on airplane wings help pilots tell which way another plane is flying at night!",
+  "📏 Pilots measure speed in knots and height in feet — 1 knot is about 1.15 miles per hour!",
+  "🎧 Air Traffic Controllers guide planes safely from takeoff to landing like invisible highways in the sky!",
+];
+
+const MONTH_MAP = { JAN:0, FEB:1, MAR:2, APR:3, MAY:4, JUN:5, JUL:6, AUG:7, SEP:8, OCT:9, NOV:10, DEC:11 };
+
+let cfg = {
+  icalUrl: "",
+  homeCity: "Atlanta, GA",
+  homeIata: "ATL",
+  homeLat: 33.6407,
+  homeLon: -84.4277,
+  homeTz: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York",
+};
+
+let currentView = "kids";
+let familyId = null;
+let lastData = null;
+let waves = 0;
+let factIdx = Math.floor(Math.random() * PILOT_FACTS.length);
+let deviceWeather = null;
+let deviceWeatherTs = 0;
+let lastHomeWeather = null;
+let icsCache = { ts: 0, events: [] };
+let weatherCache = {};
+let hasFitBounds = false;
+let lastBounds = [];
+let isFlying = false;
+let pollTimer = null;
+
+// Twinkling stars
+(() => {
+  const box = document.getElementById("stars");
+  for (let i = 0; i < 55; i++) {
+    const s = document.createElement("div");
+    s.className = "star";
+    s.style.left = (Math.random() * 100) + "%";
+    s.style.top = (Math.random() * 75) + "%";
+    s.style.animationDelay = (Math.random() * 2.5) + "s";
+    box.appendChild(s);
+  }
+})();
+
+// Leaflet map setup (zero API keys: OSM Standard + Esri Satellite)
+let map = L.map("map", { zoomControl: true }).setView([35.5, -84.5], 5);
+const TILE_LAYERS = {
+  standard: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "&copy; OpenStreetMap" }),
+  satellite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, attribution: "&copy; Esri World Imagery" }),
+};
+let activeTile = TILE_LAYERS.standard.addTo(map);
+let layerGroup = L.layerGroup().addTo(map);
+
+function setMapStyle(style) {
+  if (!TILE_LAYERS[style]) return;
+  map.removeLayer(activeTile);
+  activeTile = TILE_LAYERS[style].addTo(map);
+  document.querySelectorAll(".style-btn[data-style]").forEach(b => b.classList.toggle("active", b.dataset.style === style));
+}
+
+function toggleFullscreen() {
+  const wrap = document.getElementById("mapWrap");
+  const isFs = wrap.classList.toggle("fullscreen");
+  document.getElementById("fsBtn").textContent = isFs ? "✕ Exit Full Screen" : "⛶ Full Screen";
+  setTimeout(() => {
+    map.invalidateSize();
+    if (lastBounds.length) map.fitBounds(lastBounds, { padding: [35, 35], maxZoom: 9 });
+  }, 120);
+}
+
+function showFact() { document.getElementById("funFactText").textContent = "⭐ Fun Pilot Fact: " + PILOT_FACTS[factIdx]; }
+function nextFact() { factIdx = (factIdx + 1) % PILOT_FACTS.length; showFact(); }
+showFact();
+
+function shortCity(c) { return (c || "").split(",")[0].trim() || c || ""; }
+
+function airportInfo(iata) {
+  const a = window.AIRPORTS && window.AIRPORTS[iata];
+  if (a) return a;
+  return { city: iata, lat: cfg.homeLat, lon: cfg.homeLon, tz: cfg.homeTz };
+}
+
+function haversineMiles(lat1, lon1, lat2, lon2) {
+  const R = 3958.8;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// Convert wall-clock (y, m0, d, hh, mm) in a specific IANA timezone to epoch seconds
+function zonedToUtcSec(y, m0, d, hh, mm, tz) {
+  const guess = Date.UTC(y, m0, d, hh, mm, 0);
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+  });
+  const parts = Object.fromEntries(fmt.formatToParts(new Date(guess)).map(p => [p.type, p.value]));
+  const hr = parts.hour === "24" ? 0 : Number(parts.hour);
+  const asUtc = Date.UTC(Number(parts.year), Number(parts.month)-1, Number(parts.day), hr, Number(parts.minute), Number(parts.second));
+  return Math.floor((guess - (asUtc - guess)) / 1000);
+}
+
+function fmtInTz(sec, tz, opts) {
+  return new Intl.DateTimeFormat("en-US", { timeZone: tz, ...opts }).format(new Date(sec * 1000));
+}
+
+function ymdInTz(sec, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(new Date(sec * 1000)).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+function parseIcsDate(val, tz) {
+  const clean = val.trim();
+  const m = clean.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2]-1, d = +m[3], hh = +(m[4]||0), mm = +(m[5]||0);
+  if (m[7] === "Z") return Math.floor(Date.UTC(y, mo, d, hh, mm, 0) / 1000);
+  return zonedToUtcSec(y, mo, d, hh, mm, tz);
+}
+
+function parseTripDescription(desc, startUtc) {
+  const text = (desc || "").replace(/\\n/g, "\n").replace(/\\,/g, ",").replace(/\\;/g, ";");
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const legs = [], layovers = [];
+
+  const startParts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: cfg.homeTz, year: "numeric", month: "numeric", day: "numeric"
+  }).formatToParts(new Date(startUtc * 1000)).map(x => [x.type, +x.value]));
+
+  let curY = startParts.year, curM0 = startParts.month - 1, curD = startParts.day;
+  const baseY = curY, startM0 = curM0;
+  let pendingRpt = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const mRpt = ln.match(/^Rpt-\s*(\d{2})(\d{2})(?:\s+(\d{1,2})([A-Z]{3}))?/i);
+    if (mRpt) {
+      const rh = +mRpt[1], rm = +mRpt[2];
+      if (mRpt[3] && mRpt[4]) {
+        const dayNum = +mRpt[3];
+        const monNum = MONTH_MAP[mRpt[4].toUpperCase()];
+        if (monNum !== undefined) {
+          let yr = baseY;
+          if (startM0 === 11 && monNum === 0) yr = baseY + 1;
+          else if (startM0 === 0 && monNum === 11) yr = baseY - 1;
+          curY = yr; curM0 = monNum; curD = dayNum;
+        }
+      }
+      pendingRpt = { y: curY, m0: curM0, d: curD, rh, rm };
+      continue;
+    }
+
+    const mLeg = ln.match(/^([A-Z]{2}\d+)\s+([A-Z]{3})-([A-Z]{3})\s+(\d{2}):(\d{2})-(\d{2}):(\d{2})(?:\s+(\S+))?/);
+    if (mLeg) {
+      const [, flt, org, dst, dh, dm, ah, am, acft] = mLeg;
+      const oInfo = airportInfo(org), dInfo = airportInfo(dst);
+      const depUtc = zonedToUtcSec(curY, curM0, curD, +dh, +dm, oInfo.tz);
+      let arrUtc = zonedToUtcSec(curY, curM0, curD, +ah, +am, dInfo.tz);
+      if (arrUtc <= depUtc) arrUtc += 86400;
+
+      let reportUtc = null, reportLocal = null;
+      if (pendingRpt) {
+        reportUtc = zonedToUtcSec(pendingRpt.y, pendingRpt.m0, pendingRpt.d, pendingRpt.rh, pendingRpt.rm, oInfo.tz);
+        reportLocal = fmtInTz(reportUtc, oInfo.tz, { hour: "numeric", minute: "2-digit", hour12: true });
+        pendingRpt = null;
+      }
+      const prefix = flt.slice(0, 2), num = flt.slice(2);
+      const icaoMap = { DL: "DAL", AA: "AAL", UA: "UAL", WN: "SWA", AS: "ASA", B6: "JBU", NK: "NKS", F9: "FFT" };
+      const callsign = (icaoMap[prefix] || prefix) + num;
+
+      legs.push({
+        flight: flt, callsign, origin: org, origin_city: oInfo.city,
+        dest: dst, dest_city: dInfo.city, aircraft: acft || "",
+        report_utc: reportUtc, report_local: reportLocal,
+        dep_utc: depUtc, arr_utc: arrUtc,
+        dep_local: fmtInTz(depUtc, oInfo.tz, { hour: "numeric", minute: "2-digit", hour12: true }),
+        arr_local: fmtInTz(arrUtc, dInfo.tz, { hour: "numeric", minute: "2-digit", hour12: true }),
+        dep_home: fmtInTz(depUtc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }),
+        arr_home: fmtInTz(arrUtc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }),
+        dep_time_home: fmtInTz(depUtc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }),
+        arr_time_home: fmtInTz(arrUtc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }),
+        date_str: fmtInTz(depUtc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric" }),
+      });
+      continue;
+    }
+
+    const mLay = ln.match(/^LAYOVER\s+(\d{1,2}:\d{2})\/([A-Z]{3})/);
+    if (mLay) {
+      const [, dur, iata] = mLay;
+      let hotel = "", phone = "";
+      if (i + 1 < lines.length && !/^(Rpt-|[A-Z]{2}\d+|LAYOVER|TOTALS)/.test(lines[i+1])) {
+        const hline = lines[++i];
+        const pm = hline.match(/(\d{3}[-.\s]\d{3}[-.\s]\d{4})/);
+        if (pm) { phone = pm[1]; hotel = hline.slice(0, pm.index).replace(/[:\s]+$/, ""); }
+        else { hotel = hline.replace(/[:\s]+$/, ""); }
+      }
+      layovers.push({ iata, city: airportInfo(iata).city, duration: dur, hotel, phone, after_leg_index: legs.length - 1 });
+    }
+  }
+  return { legs, layovers };
+}
+
+function parseIcs(rawText) {
+  const unfolded = rawText.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "");
+  const blocks = unfolded.split("BEGIN:VEVENT").slice(1);
+  const events = [];
+  for (const b of blocks) {
+    const body = b.split("END:VEVENT")[0];
+    const getField = name => {
+      const m = body.match(new RegExp(`^${name}(?:;[^:]*)?:(.*)$`, "m"));
+      return m ? m[1].trim() : "";
+    };
+    const summary = getField("SUMMARY").replace(/\\,/g, ",");
+    const dtstart = parseIcsDate(getField("DTSTART"), cfg.homeTz);
+    const dtend = parseIcsDate(getField("DTEND"), cfg.homeTz) || dtstart;
+    if (!dtstart) continue;
+    const desc = getField("DESCRIPTION");
+    const { legs, layovers } = parseTripDescription(desc, dtstart);
+    let kind = "other";
+    if (legs.length) kind = "trip";
+    else if (/golden/i.test(summary)) kind = "golden";
+    else if (/off|x-day/i.test(summary)) kind = "off";
+    else if (/res|lc|sc|reserve/i.test(summary)) kind = "reserve";
+    else if (/vac/i.test(summary)) kind = "vacation";
+    const startUtc = legs.length ? Math.min(dtstart, legs[0].dep_utc - 3600) : dtstart;
+    const endUtc = legs.length ? Math.max(dtend, legs[legs.length-1].arr_utc + 1800) : dtend;
+    events.push({ summary, kind, start_utc: startUtc, end_utc: endUtc, legs, layovers });
+  }
+  events.sort((a, b) => a.start_utc - b.start_utc);
+  return events;
+}
+
+function wmoDesc(code, isDay) {
+  if (code === 0) return [isDay ? "☀️" : "🌙", isDay ? "Clear & Sunny" : "Clear Night"];
+  if (code <= 2) return [isDay ? "⛅" : "☁️", "Partly Cloudy"];
+  if (code === 3) return ["☁️", "Cloudy"];
+  if (code === 45 || code === 48) return ["🌫️", "Foggy"];
+  if (code >= 51 && code <= 67) return ["🌧️", "Rainy"];
+  if (code >= 71 && code <= 77) return ["❄️", "Snowy"];
+  if (code >= 80 && code <= 82) return ["🌦️", "Rain Showers"];
+  if (code >= 95) return ["⛈️", "Thunderstorm"];
+  return ["🌤️", "Mild"];
+}
+
+async function fetchWeather(lat, lon) {
+  const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const c = weatherCache[key];
+  if (c && Date.now() - c.ts < 900000) return c.data;
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&temperature_unit=fahrenheit`);
+    const d = await r.json();
+    const cur = d.current || {};
+    if (cur.temperature_2m === undefined) return null;
+    const [emoji, desc] = wmoDesc(Number(cur.weather_code || 0), Number(cur.is_day ?? 1));
+    const data = { temp_f: Math.round(Number(cur.temperature_2m)), emoji, desc };
+    weatherCache[key] = { ts: Date.now(), data };
+    return data;
+  } catch { return null; }
+}
+
+async function fetchAdsb(callsign) {
+  try {
+    const r = await fetch(`https://api.adsb.lol/v2/callsign/${encodeURIComponent(callsign)}`);
+    if (!r.ok) return null;
+    const d = await r.json();
+    const ac = (d.ac || [])[0];
+    if (!ac || ac.lat == null) return null;
+    return {
+      callsign: (ac.flight || callsign).trim(),
+      lat: ac.lat, lon: ac.lon,
+      alt_ft: ac.alt_baro === "ground" ? 0 : ac.alt_baro,
+      gs_kt: ac.gs, track: ac.track || 0, reg: ac.r || ""
+    };
+  } catch { return null; }
+}
+
+function computePassport(events, nowSec) {
+  const cityMap = {}, stateMap = {};
+  let totalLegs = 0, totalMiles = 0;
+  for (const ev of events) {
+    if (ev.kind !== "trip") continue;
+    for (const leg of ev.legs) {
+      if (leg.dep_utc > nowSec) continue;
+      totalLegs++;
+      const o = airportInfo(leg.origin), d = airportInfo(leg.dest);
+      totalMiles += haversineMiles(o.lat, o.lon, d.lat, d.lon);
+      for (const [iata, info] of [[leg.origin, o], [leg.dest, d]]) {
+        const cname = info.city;
+        const m = cname.match(/,\s*([A-Z]{2})$/);
+        const stCode = m ? m[1] : "";
+        if (!cityMap[cname]) {
+          cityMap[cname] = {
+            city: cname, iata, state: stCode,
+            state_name: (window.US_STATES && window.US_STATES[stCode]) || stCode,
+            visits: 0, fact: (window.CITY_FACTS && window.CITY_FACTS[iata]) || ""
+          };
+        }
+        cityMap[cname].visits++;
+        if (stCode) {
+          if (!stateMap[stCode]) {
+            stateMap[stCode] = { code: stCode, name: (window.US_STATES && window.US_STATES[stCode]) || stCode, cities: new Set(), visits: 0 };
+          }
+          stateMap[stCode].cities.add(cname);
+          stateMap[stCode].visits++;
+        }
+      }
+    }
+  }
+  const citiesDetail = Object.values(cityMap).sort((a, b) => a.city.localeCompare(b.city));
+  const statesDetail = Object.values(stateMap).map(s => ({
+    code: s.code, name: s.name, cities: [...s.cities].sort(), cities_count: s.cities.size, visits: s.visits
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    total_legs: totalLegs, total_miles: Math.round(totalMiles),
+    earth_laps: Number((totalMiles / 24901).toFixed(2)),
+    moon_pct: Number(((totalMiles / 238855) * 100).toFixed(1)),
+    cities_count: citiesDetail.length, states_count: statesDetail.length,
+    states: Object.keys(stateMap).sort(), cities_detail: citiesDetail, states_detail: statesDetail
+  };
+}
+
+async function computeFamilyId(url) {
+  const enc = new TextEncoder().encode(url.trim().toLowerCase());
+  const buf = await crypto.subtle.digest("SHA-256", enc);
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+}
+
+async function load(force = false) {
+  if (!cfg.icalUrl) { openSetup(); return; }
+  if (force) refreshDeviceWeather(true);
+  const btn = document.getElementById("btnRef");
+  btn.disabled = true;
+  try {
+    // 1. Fetch & parse ICS (15m cache unless force)
+    if (force || !icsCache.events.length || Date.now() - icsCache.ts > 900000) {
+      const icsRes = await fetch(`${WORKER_URL}/ics?url=${encodeURIComponent(cfg.icalUrl)}${force ? "&refresh=1" : ""}`);
+      if (!icsRes.ok) throw new Error("Could not load calendar (" + icsRes.status + ")");
+      const icsText = await icsRes.text();
+      icsCache = { ts: Date.now(), events: parseIcs(icsText) };
+    }
+    const events = icsCache.events;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // 2. Determine active trip & status
+    let activeTrip = events.find(ev => ev.kind === "trip" && (ev.start_utc - 3600) <= nowSec && nowSec <= (ev.end_utc + 3600)) || null;
+    let statusMode = "home", headline = `Home in ${shortCity(cfg.homeCity)}!`, subline = "Not currently on a trip.";
+    let currentIata = cfg.homeIata, currentCity = cfg.homeCity, currentLat = cfg.homeLat, currentLon = cfg.homeLon, dadTz = cfg.homeTz;
+    let activeLeg = null, nextLeg = null, currentLayover = null, liveAdsb = null;
+    let homeEta = "Home now", sleeps = 0;
+
+    if (activeTrip && activeTrip.legs.length) {
+      const legs = activeTrip.legs;
+      const lastLeg = legs[legs.length - 1];
+      const todayYmd = ymdInTz(nowSec, cfg.homeTz);
+      const tmrYmd = ymdInTz(nowSec + 86400, cfg.homeTz);
+      const homeYmd = ymdInTz(lastLeg.arr_utc, cfg.homeTz);
+      const dayLabel = homeYmd === todayYmd ? "Today" : (homeYmd === tmrYmd ? "Tomorrow" : fmtInTz(lastLeg.arr_utc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric" }));
+      homeEta = `${dayLabel} at ${lastLeg.arr_time_home} (${lastLeg.flight} into ${lastLeg.dest})`;
+      sleeps = Math.max(0, Math.round((new Date(homeYmd) - new Date(todayYmd)) / 86400000));
+
+      for (let i = 0; i < legs.length; i++) {
+        const leg = legs[i];
+        if (leg.dep_utc - 600 <= nowSec && nowSec <= leg.arr_utc + 900) {
+          const adsb = await fetchAdsb(leg.callsign);
+          if (adsb || (leg.dep_utc <= nowSec && nowSec <= leg.arr_utc)) {
+            statusMode = "inflight"; activeLeg = leg; liveAdsb = adsb;
+            nextLeg = legs[i + 1] || null;
+            const dInfo = airportInfo(leg.dest);
+            currentIata = leg.dest; currentCity = dInfo.city; currentLat = dInfo.lat; currentLon = dInfo.lon; dadTz = dInfo.tz;
+            headline = `In Flight: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+            subline = `Flying to ${leg.dest_city} • Lands ${leg.arr_time_home}`;
+            break;
+          }
+        }
+      }
+
+      if (statusMode !== "inflight") {
+        let lastDone = -1;
+        for (let i = 0; i < legs.length; i++) {
+          if (legs[i].arr_utc < nowSec) lastDone = i;
+          else if (!nextLeg) nextLeg = legs[i];
+        }
+        if (lastDone === -1 && nextLeg) {
+          statusMode = "airport";
+          const oInfo = airportInfo(nextLeg.origin);
+          currentIata = nextLeg.origin; currentCity = oInfo.city; currentLat = oInfo.lat; currentLon = oInfo.lon; dadTz = oInfo.tz;
+          headline = `Reporting at ${oInfo.city} (${currentIata})`;
+          subline = `Next flight: ${nextLeg.flight} to ${nextLeg.dest_city} at ${nextLeg.dep_time_home}`;
+        } else if (lastDone === legs.length - 1) {
+          statusMode = "home"; headline = `Back Home in ${shortCity(cfg.homeCity)}!`;
+          subline = `Just finished ${activeTrip.summary}.`; homeEta = "Home now!"; sleeps = 0;
+        } else {
+          const doneLeg = legs[lastDone];
+          const info = airportInfo(doneLeg.dest);
+          currentIata = doneLeg.dest; currentCity = info.city; currentLat = info.lat; currentLon = info.lon; dadTz = info.tz;
+          const lay = activeTrip.layovers.find(l => l.after_leg_index === lastDone);
+          if (lay) {
+            statusMode = "layover"; currentLayover = lay;
+            headline = `On Layover in ${info.city} (${currentIata})`;
+            subline = `${lay.duration} layover${nextLeg ? ` • Next: ${nextLeg.flight} (${nextLeg.origin}→${nextLeg.dest}) ${nextLeg.dep_home}` : ""}`;
+          } else {
+            statusMode = "airport";
+            headline = `At Airport in ${info.city} (${currentIata})`;
+            subline = nextLeg ? `Between legs • Next: ${nextLeg.flight} to ${nextLeg.dest_city} at ${nextLeg.dep_time_home}` : "Between legs";
+          }
+        }
+      }
+    } else {
+      const nextTrip = events.find(ev => ev.kind === "trip" && ev.start_utc > nowSec);
+      if (nextTrip && nextTrip.legs.length) {
+        nextLeg = nextTrip.legs[0];
+        subline = `Next trip: ${nextTrip.summary} — ${nextLeg.flight} (${nextLeg.origin}→${nextLeg.dest}) on ${nextLeg.dep_home}`;
+      }
+    }
+
+    // 3. Sky phase in Dad's local TZ + Report-time sleep window (10h -> 1h before report)
+    const dadHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: dadTz, hour: "numeric", hour12: false }).format(new Date(nowSec * 1000))) % 24;
+    const dadSkyPhase = (dadHour >= 6 && dadHour < 17) ? "day" : ((dadHour >= 17 && dadHour < 20) || dadHour === 5) ? "sunset" : "night";
+    const dadLocalTime = fmtInTz(nowSec, dadTz, { hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short" });
+    let dadSleeping = false;
+    if (statusMode === "layover" && nextLeg) {
+      const rptUtc = nextLeg.report_utc || (nextLeg.dep_utc - 3600);
+      const secsToRpt = rptUtc - nowSec;
+      dadSleeping = (secsToRpt >= 3600 && secsToRpt <= 36000);
+    }
+
+    // 4. Flight progress
+    let flightProgress = null;
+    if (statusMode === "inflight" && activeLeg) {
+      const o = airportInfo(activeLeg.origin), d = airportInfo(activeLeg.dest);
+      let pct = Math.max(0, Math.min(100, Math.round(((nowSec - activeLeg.dep_utc) / Math.max(1, activeLeg.arr_utc - activeLeg.dep_utc)) * 100)));
+      if (liveAdsb) {
+        const tot = haversineMiles(o.lat, o.lon, d.lat, d.lon);
+        const rem = haversineMiles(liveAdsb.lat, liveAdsb.lon, d.lat, d.lon);
+        if (tot > 10) pct = Math.max(2, Math.min(98, Math.round(((tot - rem) / tot) * 100)));
+      }
+      flightProgress = { pct, mins_left: Math.max(0, Math.round((activeLeg.arr_utc - nowSec) / 60)), origin: activeLeg.origin, dest: activeLeg.dest };
+    }
+
+    // 5. Parallel fetch: Weather + KV state (Notes & Waves)
+    const [wHome, wDad, kvState] = await Promise.all([
+      fetchWeather(cfg.homeLat, cfg.homeLon),
+      statusMode === "home" ? Promise.resolve(null) : fetchWeather(currentLat, currentLon),
+      familyId ? fetch(`${WORKER_URL}/state?fid=${familyId}`).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    const mapTrip = activeTrip || events.find(ev => ev.kind === "trip" && ev.start_utc > nowSec) || null;
+    const cityFacts = [];
+    const seenFact = new Set();
+    const addCityFact = (iata, role) => {
+      if (!iata || seenFact.has(iata)) return;
+      const fact = window.CITY_FACTS && window.CITY_FACTS[iata];
+      if (fact) { seenFact.add(iata); cityFacts.push({ iata, city: airportInfo(iata).city, role, fact }); }
+    };
+    if (currentLayover) addCityFact(currentLayover.iata, "Layover City");
+    if (activeLeg) addCityFact(activeLeg.dest, "Flying To");
+    if (mapTrip) {
+      for (const leg of mapTrip.legs) {
+        if (leg.dest !== cfg.homeIata) addCityFact(leg.dest, "Trip Stop");
+        if (leg.origin !== cfg.homeIata) addCityFact(leg.origin, "Trip Stop");
+      }
+    }
+    if (!cityFacts.length) addCityFact(cfg.homeIata, "Home Base");
+
+    const upcoming = events.filter(ev => ev.end_utc >= nowSec).slice(0, 8).map(ev => ({
+      summary: ev.summary, kind: ev.kind, leg_count: ev.legs.length,
+      start_str: fmtInTz(ev.start_utc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric" }),
+      end_str: fmtInTz(ev.end_utc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric" }),
+    }));
+
+    lastData = {
+      status_mode: statusMode, headline, subline, home_eta: homeEta, sleeps_until_home: sleeps,
+      current_iata: currentIata, current_city: currentCity, current_lat: currentLat, current_lon: currentLon,
+      dad_sky_phase: dadSkyPhase, dad_local_time: dadLocalTime, dad_sleeping: dadSleeping,
+      active_leg: activeLeg, next_leg: nextLeg, current_layover: currentLayover, live_adsb: liveAdsb,
+      flight_progress: flightProgress,
+      weather_home: wHome, weather_dad: statusMode === "home" ? wHome : (wDad || wHome),
+      dad_note: kvState ? kvState.dad_note : null,
+      waves: kvState && kvState.waves ? kvState.waves : { count: waves, last_wave_at: null },
+      map_trip: mapTrip, city_facts: cityFacts,
+      passport: computePassport(events, nowSec), upcoming,
+      updated_at: fmtInTz(nowSec, cfg.homeTz, { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true }),
+    };
+
+    isFlying = (statusMode === "inflight");
+    renderAll(lastData, force);
+  } catch (e) {
+    document.getElementById("bigHeadline").textContent = "Oops! Could not load schedule";
+    document.getElementById("bigSub").textContent = e.message || "Check your iCloud calendar URL in Setup.";
+  } finally {
+    btn.disabled = false;
+    schedulePoll();
+  }
+}
+
+function renderAll(d, force) {
+  // Sky theme
+  document.body.classList.remove("sky-day", "sky-sunset", "sky-night");
+  document.body.classList.add("sky-" + (d.dad_sky_phase || "day"));
+  const skyLbl = d.dad_sky_phase === "night" ? "🌙 Nighttime" : (d.dad_sky_phase === "sunset" ? "🌅 Sunset" : "☀️ Daytime");
+  document.getElementById("dadClockPill").textContent = `${skyLbl} where Dad is • ${d.dad_local_time}`;
+
+  // Waves sync
+  waves = (d.waves && d.waves.count) || 0;
+  renderWaveCount();
+
+  // Dad Note
+  const noteEl = document.getElementById("dadNoteBubble");
+  if (d.dad_note && d.dad_note.text) {
+    noteEl.style.display = "block";
+    document.getElementById("dadNoteText").textContent = d.dad_note.text;
+    document.getElementById("dadNoteTs").textContent = d.dad_note.updated_at ? `Posted ${d.dad_note.updated_at}` : "";
+    const inp = document.getElementById("dadNoteInput");
+    if (document.activeElement !== inp) inp.value = d.dad_note.text;
+  } else {
+    noteEl.style.display = "none";
+  }
+
+  // Kids Hero
+  const emoji = document.getElementById("bigEmoji"), head = document.getElementById("bigHeadline"), sub = document.getElementById("bigSub");
+  const stats = document.getElementById("skyStats"), prog = document.getElementById("progWrap");
+  if (d.status_mode === "inflight" && d.active_leg) {
+    emoji.textContent = "✈️☁️";
+    head.textContent = `Dad is flying to ${shortCity(d.active_leg.dest_city)}!`;
+    sub.textContent = `Flight ${d.active_leg.flight} • Landing around ${d.active_leg.arr_time_home}!`;
+    if (d.live_adsb && (d.live_adsb.alt_ft || d.live_adsb.gs_kt)) {
+      stats.classList.remove("hidden");
+      const mph = d.live_adsb.gs_kt ? Math.round(d.live_adsb.gs_kt * 1.15078) : null;
+      document.getElementById("statAlt").textContent = d.live_adsb.alt_ft ? `☁️ Height: ${Number(d.live_adsb.alt_ft).toLocaleString()} ft up!` : "☁️ Climbing!";
+      document.getElementById("statSpd").textContent = mph ? `💨 Speed: ${mph} mph!` : "💨 Zooming!";
+    } else stats.classList.add("hidden");
+    if (d.flight_progress) {
+      prog.style.display = "block";
+      document.getElementById("progFrom").textContent = d.flight_progress.origin;
+      document.getElementById("progTo").textContent = d.flight_progress.dest;
+      document.getElementById("progFill").style.width = d.flight_progress.pct + "%";
+      document.getElementById("progPlane").style.left = d.flight_progress.pct + "%";
+      document.getElementById("progMeta").textContent = `${d.flight_progress.pct}% there • about ${d.flight_progress.mins_left} min left!`;
+    } else prog.style.display = "none";
+  } else {
+    stats.classList.add("hidden"); prog.style.display = "none";
+    if (d.status_mode === "layover") {
+      emoji.textContent = d.dad_sleeping ? "🌙😴" : "🏨🧳";
+      head.textContent = d.dad_sleeping ? `Shh... Dad is sleeping in ${shortCity(d.current_city)}!` : `Dad is resting in ${shortCity(d.current_city)}!`;
+      sub.textContent = d.next_leg ? `Next he flies to ${shortCity(d.next_leg.dest_city)} (${d.next_leg.dep_home})!` : "Taking a break before heading home!";
+    } else if (d.status_mode === "airport") {
+      emoji.textContent = "🛫🧳";
+      head.textContent = `Dad is at the airport in ${shortCity(d.current_city)}!`;
+      sub.textContent = d.next_leg ? `Getting ready to fly to ${shortCity(d.next_leg.dest_city)} at ${d.next_leg.dep_time_home}!` : "Getting the plane ready!";
+    } else {
+      emoji.textContent = "🏡💙";
+      head.textContent = "Dad is HOME!";
+      sub.textContent = d.next_leg ? `His next trip starts ${d.next_leg.dep_home} to ${shortCity(d.next_leg.dest_city)}.` : "No trips coming up right now!";
+    }
+  }
+
+  const sp = document.getElementById("sleepsPill");
+  if (d.status_mode === "home") sp.classList.add("hidden");
+  else {
+    sp.classList.remove("hidden");
+    const eta = d.home_eta.split("(")[0].trim();
+    sp.textContent = d.sleeps_until_home === 0 ? `🎉 Dad comes home TODAY! (${eta})` :
+      (d.sleeps_until_home === 1 ? `🌙 Just 1 sleep until Dad's home! (${eta})` : `🌙 ${d.sleeps_until_home} sleeps until Dad's home! (${eta})`);
+  }
+
+  // Weather
+  lastHomeWeather = d.weather_home || null;
+  if (d.weather_dad && (deviceWeather || d.weather_home)) {
+    document.getElementById("weatherGrid").classList.remove("hidden");
+    document.getElementById("wDadEmoji").textContent = d.weather_dad.emoji;
+    document.getElementById("wDadCity").textContent = d.status_mode === "home" ? "Where Dad Is (Home)" : `Where Dad Is (${shortCity(d.current_city)})`;
+    document.getElementById("wDadTemp").textContent = `${d.weather_dad.temp_f}°F`;
+    document.getElementById("wDadDesc").textContent = d.weather_dad.desc;
+    applyHereWeather();
+  }
+
+  // City fun facts
+  const cfCard = document.getElementById("cityFactsCard");
+  if (d.city_facts.length) {
+    cfCard.classList.remove("hidden");
+    document.getElementById("cityFactsList").innerHTML = d.city_facts.map(cf =>
+      `<div class="city-fact-row"><span class="city-fact-tag">${cf.role}</span>${cf.fact}</div>`
+    ).join("");
+  } else cfCard.classList.add("hidden");
+
+  // Passport
+  const p = d.passport;
+  if (p && p.total_miles > 0) {
+    document.getElementById("passportCard").classList.remove("hidden");
+    document.getElementById("pMiles").textContent = p.total_miles.toLocaleString();
+    document.getElementById("pCities").textContent = p.cities_count;
+    document.getElementById("pStates").textContent = p.states_count;
+    document.getElementById("pMoon").textContent = `🌍 That's ${p.earth_laps}x around the Earth — and ${p.moon_pct}% of the way to the Moon! 🚀`;
+    document.getElementById("pStamps").innerHTML = p.states.map(st => `<span class="stamp" onclick="setView('states')">⭐ ${st}</span>`).join("");
+
+    // Cities & States subviews
+    document.getElementById("citiesSub").textContent = `${p.cities_count} cities across ${p.states_count} states (${p.total_miles.toLocaleString()} miles flown!)`;
+    document.getElementById("citiesGrid").innerHTML = p.cities_detail.map(c => `
+      <div class="city-card">
+        <div class="city-top"><div class="city-name">✈️ ${c.city}</div><span class="iata-badge">${c.iata}</span></div>
+        <div class="city-meta">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>
+        ${c.fact ? `<div class="city-fact">${c.fact}</div>` : ""}
+      </div>`).join("");
+
+    const usCount = p.states_detail.filter(s => s.code !== "DC").length;
+    document.getElementById("statesSub").textContent = `${p.states_count} of 50 US states explored — tap any state!`;
+    document.getElementById("statesProgFill").style.width = `${Math.min(100, Math.round((usCount / 50) * 100))}%`;
+    document.getElementById("statesGrid").innerHTML = p.states_detail.map(s => `
+      <button type="button" class="state-card" onclick="openStateModal('${s.code}')">
+        <div class="flag-wrap"><img src="https://flagcdn.com/w160/us-${s.code.toLowerCase()}.png" alt="${s.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='<b>${s.code}</b>'"></div>
+        <div class="state-name">${s.name}</div>
+        <div class="state-sub">${s.cities_count} ${s.cities_count === 1 ? "city" : "cities"} ▸</div>
+      </button>`).join("");
+  }
+
+  // Parent View
+  const pHero = document.getElementById("pHero"), pPill = document.getElementById("pPill");
+  pHero.className = "p-card p-hero " + d.status_mode;
+  pPill.className = "p-pill " + d.status_mode;
+  const pLabels = { inflight: "✈️ In Flight", layover: "🏨 On Layover", airport: "🛫 At Airport", home: "🏡 Home" };
+  pPill.textContent = pLabels[d.status_mode] || d.status_mode;
+  document.getElementById("pHeadline").textContent = d.headline;
+  document.getElementById("pSubline").textContent = d.subline;
+  document.getElementById("pHomeEta").textContent = d.home_eta;
+
+  const hBox = document.getElementById("pHotelBox");
+  if (d.current_layover && d.current_layover.hotel) {
+    hBox.classList.remove("hidden");
+    const ph = d.current_layover.phone ? ` • <a href="tel:${d.current_layover.phone}" style="color:#38bdf8;">${d.current_layover.phone}</a>` : "";
+    hBox.innerHTML = `🏨 <strong>Layover Hotel:</strong> ${d.current_layover.hotel}${ph}`;
+  } else hBox.classList.add("hidden");
+
+  const tLinks = document.getElementById("pTrackLinks");
+  const flt = d.active_leg || d.next_leg;
+  if (flt) {
+    tLinks.classList.remove("hidden");
+    tLinks.innerHTML = `
+      <a class="p-link" target="_blank" href="https://www.flightaware.com/live/flight/${flt.callsign}">📡 Track ${flt.flight} on FlightAware</a>
+      <a class="p-link" target="_blank" href="https://www.flightradar24.com/${flt.callsign}">🗺️ Track on FlightRadar24</a>`;
+  } else tLinks.classList.add("hidden");
+
+  document.getElementById("parentWaveCount").textContent = `${waves} ${waves === 1 ? "wave" : "waves"}`;
+  document.getElementById("parentWaveLast").textContent = d.waves && d.waves.last_wave_at ? `(last: ${d.waves.last_wave_at})` : "";
+
+  document.getElementById("pTripTitle").textContent = d.map_trip ? `Trip: ${d.map_trip.summary}` : "No Active Trip";
+  document.getElementById("pLegsList").innerHTML = (d.map_trip ? d.map_trip.legs : []).map(l => `
+    <div class="leg-item">
+      <div><strong>${l.flight}</strong> ${l.origin} → ${l.dest}<div class="leg-meta">${l.date_str} • ${l.origin_city} → ${l.dest_city}</div></div>
+      <div style="text-align:right;">${l.dep_time_home} – ${l.arr_time_home}<div class="leg-meta">${l.aircraft}</div></div>
+    </div>`).join("") || '<div class="leg-meta">No flights scheduled.</div>';
+
+  document.getElementById("pUpcomingList").innerHTML = d.upcoming.map(u => `
+    <div class="leg-item">
+      <div><strong>${u.summary}</strong><div class="leg-meta">${u.start_str}${u.end_str !== u.start_str ? " – " + u.end_str : ""}${u.leg_count ? " • " + u.leg_count + " legs" : ""}</div></div>
+      <div class="leg-meta">${u.kind.toUpperCase()}</div>
+    </div>`).join("") || '<div class="leg-meta">Nothing scheduled.</div>';
+  document.getElementById("pFooter").textContent = `Updated ${d.updated_at} • Auto-refreshes every 5s in flight (30s on ground) • Live ADS-B via adsb.lol`;
+
+  // Map
+  const mapWrap = document.getElementById("mapWrap");
+  mapWrap.classList.remove("hidden");
+  layerGroup.clearLayers();
+  const bounds = [];
+  const drawn = new Set();
+  if (d.map_trip) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const l of d.map_trip.legs) {
+      const o = airportInfo(l.origin), dst = airportInfo(l.dest);
+      const isAct = d.active_leg && d.active_leg.flight === l.flight && d.active_leg.dep_utc === l.dep_utc;
+      const isDone = l.arr_utc < nowSec;
+      L.polyline([[o.lat, o.lon], [dst.lat, dst.lon]], {
+        color: isAct ? "#0284c7" : (isDone ? "#16a34a" : "#f97316"),
+        weight: isAct ? 5 : 3.5, dashArray: isDone ? null : "8,8", opacity: 0.9
+      }).addTo(layerGroup);
+      bounds.push([o.lat, o.lon], [dst.lat, dst.lon]);
+      for (const [code, info] of [[l.origin, o], [l.dest, dst]]) {
+        if (drawn.has(code)) continue;
+        drawn.add(code);
+        L.circleMarker([info.lat, info.lon], { radius: 7, color: "#fff", weight: 2, fillColor: code === d.current_iata ? "#f59e0b" : "#0284c7", fillOpacity: 1 })
+          .bindTooltip(code, { permanent: true, direction: "top", offset: [0, -8] })
+          .bindPopup(`<strong>${code}</strong> — ${info.city}`).addTo(layerGroup);
+      }
+    }
+  }
+  L.circleMarker([cfg.homeLat, cfg.homeLon], { radius: 6, color: "#fff", weight: 2, fillColor: "#22c55e", fillOpacity: 1 })
+    .bindPopup(`🏡 Home — ${cfg.homeCity}`).addTo(layerGroup);
+  bounds.push([cfg.homeLat, cfg.homeLon]);
+
+  if (d.live_adsb && d.live_adsb.lat != null) {
+    const planeIcon = L.divIcon({
+      className: "",
+      html: `<div style="font-size:28px;transform:rotate(${(d.live_adsb.track || 0) - 45}deg);filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">✈️</div>`,
+      iconSize: [30, 30], iconAnchor: [15, 15]
+    });
+    L.marker([d.live_adsb.lat, d.live_adsb.lon], { icon: planeIcon })
+      .bindPopup(`<strong>${d.live_adsb.callsign} (LIVE)</strong><br>Alt: ${d.live_adsb.alt_ft || "?"} ft<br>Speed: ${d.live_adsb.gs_kt || "?"} kts`)
+      .addTo(layerGroup);
+    bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
+  }
+  lastBounds = bounds;
+  if (bounds.length && (!hasFitBounds || force)) {
+    map.fitBounds(bounds, { padding: [38, 38], maxZoom: 9 });
+    hasFitBounds = true;
+  }
+}
+
+function setView(v) {
+  currentView = v;
+  document.body.classList.toggle("parent-mode", v === "parent");
+  document.getElementById("viewKids").classList.toggle("hidden", v !== "kids");
+  document.getElementById("viewParent").classList.toggle("hidden", v !== "parent");
+  document.getElementById("viewCities").classList.toggle("hidden", v !== "cities");
+  document.getElementById("viewStates").classList.toggle("hidden", v !== "states");
+  document.getElementById("btnViewKids").classList.toggle("hidden", v === "kids");
+  document.getElementById("btnViewParent").classList.toggle("hidden", v === "parent");
+  const mw = document.getElementById("mapWrap");
+  if (v === "kids") { document.getElementById("mapSlotKids").appendChild(mw); setTimeout(() => map.invalidateSize(), 60); }
+  else if (v === "parent") { document.getElementById("mapSlotParent").appendChild(mw); setTimeout(() => map.invalidateSize(), 60); }
+  window.scrollTo(0, 0);
+}
+
+function openStateModal(code) {
+  if (!lastData || !lastData.passport) return;
+  const st = lastData.passport.states_detail.find(s => s.code === code);
+  if (!st) return;
+  document.getElementById("mFlag").innerHTML = `<img src="https://flagcdn.com/w160/us-${st.code.toLowerCase()}.png" alt="${st.name} flag">`;
+  document.getElementById("mTitle").textContent = st.name;
+  document.getElementById("mSub").textContent = `${st.cities_count} ${st.cities_count === 1 ? "city" : "cities"} visited • ${st.visits} flight visits`;
+  const cities = lastData.passport.cities_detail.filter(c => c.state === code);
+  document.getElementById("mList").innerHTML = cities.map(c => `
+    <div style="background:#f0f9ff;border:2px solid #bae6fd;border-radius:16px;padding:12px 14px;">
+      <div class="city-top"><div class="city-name">✈️ ${c.city}</div><span class="iata-badge">${c.iata}</span></div>
+      <div class="city-meta" style="margin-top:3px;">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>
+      ${c.fact ? `<div class="city-fact" style="margin-top:5px;">${c.fact}</div>` : ""}
+    </div>`).join("");
+  document.getElementById("stateModal").classList.add("open");
+}
+function closeStateModal() { document.getElementById("stateModal").classList.remove("open"); }
+
+function renderWaveCount() {
+  document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} to Dad! 💙` : "";
+}
+function waveToDad(ev) {
+  waves++; renderWaveCount();
+  if (familyId) {
+    fetch(`${WORKER_URL}/wave?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tz: cfg.homeTz }) })
+      .then(r => r.ok ? r.json() : null).then(w => { if (w && typeof w.count === "number") { waves = w.count; renderWaveCount(); } }).catch(() => {});
+  }
+  const icons = ["👋", "✈️", "⭐", "💙", "🎉", "☁️"];
+  const x0 = ev.clientX || window.innerWidth / 2, y0 = ev.clientY || window.innerHeight / 2;
+  for (let i = 0; i < 12; i++) {
+    const el = document.createElement("div"); el.className = "confetti"; el.textContent = icons[i % icons.length];
+    el.style.left = (x0 + (Math.random() - 0.5) * 80) + "px"; el.style.top = (y0 + (Math.random() - 0.5) * 20) + "px";
+    el.style.setProperty("--dx", ((Math.random() - 0.5) * 220) + "px");
+    el.style.setProperty("--rot", ((Math.random() - 0.5) * 90) + "deg");
+    document.body.appendChild(el); setTimeout(() => el.remove(), 1450);
+  }
+}
+
+async function saveNote() {
+  if (!familyId) return;
+  const text = document.getElementById("dadNoteInput").value.trim();
+  const r = await fetch(`${WORKER_URL}/note?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, tz: cfg.homeTz }) });
+  if (r.ok) { document.getElementById("noteSavedMsg").textContent = text ? "Saved!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("noteSavedMsg").textContent = "", 2500); }
+}
+async function clearNote() { document.getElementById("dadNoteInput").value = ""; await saveNote(); }
+async function resetWaves() {
+  if (!familyId) return;
+  const r = await fetch(`${WORKER_URL}/wave/reset?fid=${familyId}`, { method: "POST" });
+  if (r.ok) { waves = 0; renderWaveCount(); document.getElementById("parentWaveCount").textContent = "0 waves"; document.getElementById("parentWaveLast").textContent = ""; }
+}
+
+function applyHereWeather() {
+  const w = deviceWeather || lastHomeWeather;
+  if (!w) return;
+  document.getElementById("wHomeEmoji").textContent = w.emoji;
+  document.getElementById("wHereCity").textContent = deviceWeather
+    ? (deviceWeather.city ? `Where You Are (${deviceWeather.city})` : "Where You Are")
+    : `At Home (${shortCity(cfg.homeCity)})`;
+  document.getElementById("wHomeTemp").textContent = `${w.temp_f}°F`;
+  document.getElementById("wHomeDesc").textContent = w.desc;
+  const hint = document.getElementById("wHereHint");
+  hint.textContent = deviceWeather ? "📍 Using your location" : "📍 Tap to use my location";
+  hint.style.color = deviceWeather ? "#16a34a" : "#0284c7";
+}
+
+function refreshDeviceWeather(force) {
+  const hint = document.getElementById("wHereHint");
+  if (!navigator.geolocation) { hint.textContent = "📍 Location not supported"; return; }
+  if (!force && deviceWeather && (Date.now() - deviceWeatherTs) < 900000) return;
+  if (force) { hint.textContent = "📍 Finding your location..."; hint.style.color = "#0284c7"; }
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const lat = pos.coords.latitude, lon = pos.coords.longitude;
+    const [w, geo] = await Promise.all([
+      fetchWeather(lat, lon),
+      fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=en`).then(r => r.json()).catch(() => ({})),
+    ]);
+    if (w) {
+      const c = (geo.locality || geo.city || "").trim();
+      const sub = (geo.principalSubdivisionCode || "").trim();
+      deviceWeather = { ...w, city: (c && sub.startsWith("US-") && sub.length === 5) ? `${c}, ${sub.slice(3)}` : c };
+      deviceWeatherTs = Date.now();
+      applyHereWeather();
+    }
+  }, err => {
+    if (!deviceWeather) {
+      hint.textContent = err && err.code === 1 ? "📍 Location blocked (enable in browser)" : "📍 Tap to retry location";
+      hint.style.color = err && err.code === 1 ? "#dc2626" : "#0284c7";
+    }
+  }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+}
+
+function schedulePoll() {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = setTimeout(() => { load(false); refreshDeviceWeather(false); }, isFlying ? 5000 : 30000);
+}
+
+// Setup & Shareable Family Link (#cfg=...)
+function openSetup() {
+  document.getElementById("cfgIcal").value = cfg.icalUrl || "";
+  document.getElementById("cfgCity").value = cfg.homeCity || "";
+  document.getElementById("cfgIata").value = cfg.homeIata || "ATL";
+  document.getElementById("cfgLat").value = cfg.homeLat ?? "";
+  document.getElementById("cfgLon").value = cfg.homeLon ?? "";
+  document.getElementById("cfgTz").value = cfg.homeTz || "America/New_York";
+  document.getElementById("setupMsg").textContent = "";
+  document.getElementById("setupCloseBtn").style.display = cfg.icalUrl ? "block" : "none";
+  document.getElementById("setupModal").classList.add("open");
+}
+function closeSetup() { document.getElementById("setupModal").classList.remove("open"); }
+
+function autofillHomeFromGPS() {
+  if (!navigator.geolocation) return;
+  document.getElementById("setupMsg").textContent = "Finding your location...";
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const lat = pos.coords.latitude, lon = pos.coords.longitude;
+    document.getElementById("cfgLat").value = lat.toFixed(4);
+    document.getElementById("cfgLon").value = lon.toFixed(4);
+    document.getElementById("cfgTz").value = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York";
+    try {
+      const g = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=en`).then(r => r.json());
+      const c = (g.locality || g.city || "").trim();
+      const sub = (g.principalSubdivisionCode || "").trim();
+      if (c) document.getElementById("cfgCity").value = (sub.startsWith("US-") && sub.length === 5) ? `${c}, ${sub.slice(3)}` : c;
+    } catch {}
+    document.getElementById("setupMsg").textContent = "Location filled in!";
+  }, () => { document.getElementById("setupMsg").textContent = "Could not read GPS — enter manually."; });
+}
+
+async function saveSetup() {
+  const icalUrl = document.getElementById("cfgIcal").value.trim();
+  if (!icalUrl) { document.getElementById("setupMsg").textContent = "Please paste your iCloud calendar URL."; return; }
+  cfg = {
+    icalUrl,
+    homeCity: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
+    homeIata: (document.getElementById("cfgIata").value.trim() || "ATL").toUpperCase(),
+    homeLat: parseFloat(document.getElementById("cfgLat").value) || 33.6407,
+    homeLon: parseFloat(document.getElementById("cfgLon").value) || -84.4277,
+    homeTz: document.getElementById("cfgTz").value.trim() || "America/New_York",
+  };
+  localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+  familyId = await computeFamilyId(cfg.icalUrl);
+  icsCache = { ts: 0, events: [] };
+  hasFitBounds = false;
+  closeSetup();
+  load(true);
+}
+
+function copyShareLink() {
+  const icalUrl = document.getElementById("cfgIcal").value.trim();
+  if (!icalUrl) { document.getElementById("setupMsg").textContent = "Paste your iCloud calendar URL first!"; return; }
+  const payload = {
+    u: icalUrl,
+    c: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
+    i: (document.getElementById("cfgIata").value.trim() || "ATL").toUpperCase(),
+    la: parseFloat(document.getElementById("cfgLat").value) || 33.6407,
+    lo: parseFloat(document.getElementById("cfgLon").value) || -84.4277,
+    tz: document.getElementById("cfgTz").value.trim() || "America/New_York",
+  };
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const shareUrl = `${location.origin}${location.pathname}#cfg=${b64}`;
+  navigator.clipboard.writeText(shareUrl).then(() => {
+    document.getElementById("setupMsg").textContent = "✅ Family link copied! Text it to your spouse/kids — it auto-configures on tap!";
+  }).catch(() => {
+    prompt("Copy this family link:", shareUrl);
+  });
+}
+
+// Boot: check #cfg= hash first, then localStorage
+(async () => {
+  document.getElementById("mapSlotKids").appendChild(document.getElementById("mapWrap"));
+  const hashMatch = location.hash.match(/cfg=([A-Za-z0-9\-_]+)/);
+  if (hashMatch) {
+    try {
+      const b64 = hashMatch[1].replace(/-/g, "+").replace(/_/g, "/");
+      const obj = JSON.parse(decodeURIComponent(escape(atob(b64))));
+      if (obj.u) {
+        cfg = { icalUrl: obj.u, homeCity: obj.c || "Atlanta, GA", homeIata: obj.i || "ATL", homeLat: obj.la || 33.6407, homeLon: obj.lo || -84.4277, homeTz: obj.tz || "America/New_York" };
+        localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+        history.replaceState(null, "", location.pathname);
+      }
+    } catch {}
+  } else {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CFG_KEY) || "null");
+      if (saved && saved.icalUrl) cfg = saved;
+    } catch {}
+  }
+  if (cfg.icalUrl) {
+    familyId = await computeFamilyId(cfg.icalUrl);
+    load(false);
+    refreshDeviceWeather(false);
+  } else {
+    openSetup();
+  }
+})();

@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>✈️ Where's Dad?</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="./airports.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Comic Sans MS', 'Chalkboard SE', 'Nunito', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh; color: #1e293b; overflow-x: hidden; transition: background 0.6s ease;
+    background: linear-gradient(180deg, #38bdf8 0%, #bae6fd 55%, #fef9c3 100%);
+  }
+  body.sky-day { background: linear-gradient(180deg, #38bdf8 0%, #bae6fd 55%, #fef9c3 100%); }
+  body.sky-sunset { background: linear-gradient(180deg, #6366f1 0%, #ec4899 42%, #fb923c 78%, #fde68a 100%); }
+  body.sky-night { background: linear-gradient(180deg, #0b1120 0%, #1e1b4b 55%, #312e81 100%); }
+  body.parent-mode { background: #0b1220 !important; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+
+  .stars { position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: 0; transition: opacity 0.6s; }
+  body.sky-night:not(.parent-mode) .stars { opacity: 1; }
+  .star { position: absolute; width: 3px; height: 3px; background: #fff; border-radius: 50%; animation: twinkle 2.4s infinite ease-in-out; }
+  @keyframes twinkle { 0%, 100% { opacity: 0.25; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.3); } }
+
+  .wrap { position: relative; z-index: 1; max-width: 820px; margin: 0 auto; padding: 16px 14px 48px; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .brand { font-size: 1.35rem; font-weight: 900; color: #fff; text-shadow: 0 2px 6px rgba(15,23,42,0.28); display: flex; align-items: center; gap: 8px; }
+  .top-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .pill-btn {
+    background: #fff; color: #0369a1; border: 3px solid #bae6fd; border-radius: 999px;
+    padding: 6px 13px; font-weight: 800; font-size: 0.85rem; cursor: pointer;
+    box-shadow: 0 3px 0 rgba(2,132,199,0.2); font-family: inherit;
+  }
+  .pill-btn:hover { background: #f0f9ff; }
+  body.parent-mode .pill-btn { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; box-shadow: none; }
+  body.parent-mode .pill-btn:hover { background: #334155; }
+
+  .clock-pill {
+    display: inline-block; background: rgba(255,255,255,0.92); color: #0c4a6e;
+    border-radius: 999px; padding: 5px 14px; font-size: 0.84rem; font-weight: 800;
+    margin-bottom: 12px; box-shadow: 0 3px 10px rgba(15,23,42,0.12);
+  }
+  .dad-note {
+    background: #fef08a; border: 4px solid #facc15; border-radius: 24px;
+    padding: 14px 18px; margin-bottom: 14px; position: relative;
+    box-shadow: 0 8px 20px rgba(202,138,4,0.2); display: none;
+  }
+  .dad-note-lbl { font-size: 0.78rem; font-weight: 900; color: #854d0e; text-transform: uppercase; letter-spacing: 0.04em; }
+  .dad-note-txt { font-size: 1.08rem; font-weight: 800; color: #422006; margin-top: 4px; }
+  .dad-note-ts { font-size: 0.74rem; font-weight: 700; color: #a16207; margin-top: 4px; }
+
+  .card {
+    background: #fff; border-radius: 26px; padding: 20px; margin-bottom: 14px;
+    border: 4px solid #7dd3fc; box-shadow: 0 10px 26px rgba(14,165,233,0.18);
+  }
+  .hero-kids { text-align: center; }
+  .hero-emoji { font-size: 3.1rem; line-height: 1.1; margin-bottom: 6px; }
+  .hero-title { font-size: 1.65rem; font-weight: 900; color: #0c4a6e; line-height: 1.2; margin-bottom: 6px; }
+  .hero-sub { font-size: 1rem; font-weight: 700; color: #475569; margin-bottom: 10px; }
+  .sleeps-pill {
+    display: inline-block; background: #fef3c7; color: #92400e; border: 3px solid #fcd34d;
+    border-radius: 999px; padding: 7px 16px; font-weight: 900; font-size: 0.96rem; margin-bottom: 10px;
+  }
+  .sky-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+  .sky-stat { background: #e0f2fe; border: 2px solid #7dd3fc; border-radius: 16px; padding: 9px 12px; font-weight: 800; color: #0369a1; font-size: 0.9rem; }
+
+  .prog-wrap { background: #f0f9ff; border: 3px solid #bae6fd; border-radius: 18px; padding: 12px 14px; margin: 10px 0 12px; text-align: left; display: none; }
+  .prog-labels { display: flex; justify-content: space-between; font-weight: 900; color: #0369a1; font-size: 0.88rem; margin-bottom: 8px; }
+  .prog-bar { position: relative; height: 14px; background: #dbeafe; border-radius: 999px; overflow: visible; }
+  .prog-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #22c55e); border-radius: 999px; width: 0%; transition: width 0.5s ease; }
+  .prog-plane { position: absolute; top: 50%; transform: translate(-50%, -50%); font-size: 1.35rem; transition: left 0.5s ease; }
+  .prog-meta { text-align: center; font-size: 0.82rem; font-weight: 800; color: #0284c7; margin-top: 8px; }
+
+  .wave-row { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 8px; }
+  .wave-btn {
+    background: linear-gradient(135deg, #f472b6, #ec4899); color: #fff; border: 3px solid #fbcfe8;
+    border-radius: 999px; padding: 10px 22px; font-size: 1rem; font-weight: 900; cursor: pointer;
+    box-shadow: 0 5px 0 #be185d; font-family: inherit; transition: transform 0.1s;
+  }
+  .wave-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #be185d; }
+  .confetti { position: fixed; pointer-events: none; z-index: 9999; font-size: 1.6rem; animation: popfly 1.4s ease-out forwards; }
+  @keyframes popfly {
+    0% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+    100% { opacity: 0; transform: translate(var(--dx), -190px) rotate(var(--rot)) scale(1.4); }
+  }
+
+  .weather-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .w-card {
+    background: #fff; border-radius: 22px; padding: 14px; border: 4px solid #bae6fd;
+    box-shadow: 0 8px 20px rgba(14,165,233,0.14); display: flex; align-items: center; gap: 12px;
+  }
+  .w-emoji { font-size: 2.3rem; flex-shrink: 0; }
+  .w-city { font-size: 0.8rem; font-weight: 800; color: #0369a1; }
+  .w-temp { font-size: 1.45rem; font-weight: 900; color: #0f172a; line-height: 1.1; }
+  .w-desc { font-size: 0.82rem; font-weight: 700; color: #64748b; }
+
+  .map-wrap {
+    background: #fff; border-radius: 26px; overflow: hidden; margin-bottom: 14px;
+    border: 4px solid #7dd3fc; box-shadow: 0 10px 26px rgba(14,165,233,0.18);
+  }
+  body.parent-mode .map-wrap { background: #111827; border: 1px solid #1f2937; border-radius: 16px; box-shadow: none; }
+  .map-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; gap: 8px; flex-wrap: wrap; background: #f0f9ff; border-bottom: 2px solid #bae6fd; }
+  body.parent-mode .map-bar { background: #0f172a; border-bottom: 1px solid #1f2937; }
+  .map-title { font-weight: 900; color: #0369a1; font-size: 0.96rem; }
+  body.parent-mode .map-title { color: #e2e8f0; }
+  .style-picker { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .style-btn {
+    background: #fff; color: #0369a1; border: 2px solid #bae6fd; border-radius: 999px;
+    padding: 4px 10px; font-size: 0.78rem; font-weight: 800; cursor: pointer; font-family: inherit;
+  }
+  .style-btn.active { background: #0284c7; color: #fff; border-color: #0284c7; }
+  body.parent-mode .style-btn { background: #1e293b; color: #cbd5e1; border-color: #334155; }
+  body.parent-mode .style-btn.active { background: #38bdf8; color: #0f172a; border-color: #38bdf8; }
+  #map { height: 320px; width: 100%; }
+  .map-wrap.fullscreen { position: fixed; inset: 0; z-index: 2000; border-radius: 0; margin: 0; display: flex; flex-direction: column; border: none; }
+  .map-wrap.fullscreen #map { flex: 1; height: auto !important; }
+
+  .stops-title { font-size: 1.08rem; font-weight: 900; color: #0369a1; margin-bottom: 10px; }
+  .city-fact-row { background: #f0f9ff; border: 2px solid #bae6fd; border-radius: 16px; padding: 10px 13px; margin-bottom: 8px; font-size: 0.9rem; line-height: 1.4; }
+  .city-fact-tag { display: inline-block; background: #0284c7; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 0.72rem; font-weight: 800; margin-right: 6px; }
+
+  .pass-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; text-align: center; }
+  .pass-box { background: #f0fdf4; border: 2px solid #86efac; border-radius: 14px; padding: 10px; }
+  .pass-num { font-size: 1.4rem; font-weight: 900; color: #15803d; }
+  .pass-lbl { font-size: 0.76rem; font-weight: 800; color: #166534; }
+  .pass-link { cursor: pointer; transition: transform 0.14s, box-shadow 0.14s, border-color 0.14s; }
+  .pass-link:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(22,163,74,0.18); border-color: #22c55e; }
+  .pass-tap { font-size: 0.7rem; font-weight: 800; color: #16a34a; margin-top: 2px; }
+  .stamps { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .stamp { background: #dcfce7; color: #166534; border: 2px solid #86efac; border-radius: 999px; padding: 3px 10px; font-size: 0.78rem; font-weight: 900; cursor: pointer; }
+
+  .fun-fact {
+    background: linear-gradient(135deg, #ede9fe, #fce7f3); border: 4px solid #c4b5fd;
+    border-radius: 24px; padding: 16px 18px; text-align: center; cursor: pointer;
+    font-weight: 800; color: #4c1d95; font-size: 0.96rem;
+    box-shadow: 0 8px 20px rgba(139,92,246,0.16);
+  }
+
+  /* Parent View dark cards */
+  .p-card { background: #111827; border: 1px solid #1f2937; border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+  .p-hero { border-left: 5px solid #38bdf8; }
+  .p-hero.layover { border-left-color: #f59e0b; }
+  .p-hero.home { border-left-color: #22c55e; }
+  .p-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; background: #0c4a6e; color: #bae6fd; margin-bottom: 8px; }
+  .p-pill.layover { background: #78350f; color: #fef3c7; }
+  .p-pill.home { background: #14532d; color: #bbf7d0; }
+  .p-h1 { font-size: 1.45rem; font-weight: 800; color: #f8fafc; margin-bottom: 4px; }
+  .p-sub { color: #94a3b8; font-size: 0.92rem; margin-bottom: 12px; }
+  .p-box { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.9rem; }
+  .p-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .p-link { background: #1e293b; color: #38bdf8; border: 1px solid #334155; border-radius: 10px; padding: 7px 12px; text-decoration: none; font-size: 0.84rem; font-weight: 600; }
+  .note-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .note-row input { flex: 1; min-width: 180px; background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 10px; padding: 9px 12px; font-size: 0.9rem; }
+  .note-row button, .p-btn { background: #0284c7; color: #fff; border: none; border-radius: 10px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 0.85rem; }
+  .note-row button.ghost, .p-btn.ghost { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; }
+  .leg-item { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid #1f2937; font-size: 0.88rem; }
+  .leg-item:last-child { border-bottom: none; }
+  .leg-meta { color: #94a3b8; font-size: 0.8rem; }
+
+  /* Cities & States grids */
+  .city-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .city-card { background: #fff; border-radius: 20px; padding: 14px 16px; border: 3px solid #bae6fd; box-shadow: 0 6px 16px rgba(14,165,233,0.14); display: flex; flex-direction: column; gap: 6px; }
+  .city-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .city-name { font-size: 1.02rem; font-weight: 900; color: #0f172a; }
+  .iata-badge { background: #e0f2fe; color: #0369a1; border: 2px solid #7dd3fc; border-radius: 999px; padding: 2px 9px; font-size: 0.76rem; font-weight: 900; flex-shrink: 0; }
+  .city-meta { font-size: 0.8rem; font-weight: 800; color: #16a34a; }
+  .city-fact { font-size: 0.84rem; color: #475569; line-height: 1.38; }
+
+  .state-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+  .state-card {
+    background: #fff; border-radius: 20px; padding: 14px 10px 12px; text-align: center;
+    border: 3px solid #bbf7d0; box-shadow: 0 6px 16px rgba(22,163,74,0.13);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    cursor: pointer; transition: transform 0.14s, border-color 0.14s; font-family: inherit;
+  }
+  .state-card:hover { transform: translateY(-3px); border-color: #22c55e; }
+  .flag-wrap { width: 78px; height: 50px; border-radius: 8px; overflow: hidden; border: 2px solid #e2e8f0; background: #f8fafc; display: flex; align-items: center; justify-content: center; }
+  .flag-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .state-name { font-size: 0.94rem; font-weight: 900; color: #0f172a; line-height: 1.2; }
+  .state-sub { font-size: 0.75rem; font-weight: 800; color: #16a34a; }
+
+  /* Modals (State Popup + Setup) */
+  .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.62); z-index: 3000; display: none; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(3px); }
+  .modal-bg.open { display: flex; }
+  .modal-box { background: #fff; color: #1e293b; border-radius: 24px; width: 100%; max-width: 500px; max-height: 86vh; overflow-y: auto; padding: 20px; border: 4px solid #7dd3fc; position: relative; box-shadow: 0 20px 45px rgba(15,23,42,0.35); }
+  .modal-close { position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; border-radius: 999px; border: 2px solid #cbd5e1; background: #f8fafc; color: #334155; font-size: 1rem; font-weight: 900; cursor: pointer; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 0.82rem; font-weight: 800; color: #334155; margin-bottom: 4px; }
+  .field input { width: 100%; padding: 9px 11px; border: 2px solid #cbd5e1; border-radius: 12px; font-size: 0.9rem; font-family: inherit; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .setup-btn { background: #0284c7; color: #fff; border: none; border-radius: 12px; padding: 10px 16px; font-weight: 900; font-size: 0.92rem; cursor: pointer; font-family: inherit; }
+  .setup-btn.green { background: #16a34a; }
+  .setup-btn.soft { background: #e0f2fe; color: #0369a1; }
+
+  .hidden { display: none !important; }
+  @media (max-width: 600px) {
+    .weather-grid, .sky-stats { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body class="sky-day">
+<div class="stars" id="stars"></div>
+
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand">✈️ Where's Dad?</div>
+    <div class="top-actions">
+      <button id="btnViewKids" class="pill-btn hidden" onclick="setView('kids')">🧸 Kids View</button>
+      <button id="btnViewParent" class="pill-btn" onclick="setView('parent')">👨‍✈️ Parent View</button>
+      <button id="btnRef" class="pill-btn" onclick="load(true)">🔄 Refresh</button>
+      <button class="pill-btn" onclick="openSetup()">⚙️ Setup</button>
+    </div>
+  </div>
+
+  <!-- KIDS VIEW -->
+  <div id="viewKids">
+    <div style="text-align:center;"><span id="dadClockPill" class="clock-pill">☀️ Loading Dad's sky...</span></div>
+
+    <div id="dadNoteBubble" class="dad-note">
+      <div class="dad-note-lbl">💬 Note from Dad</div>
+      <div id="dadNoteText" class="dad-note-txt"></div>
+      <div id="dadNoteTs" class="dad-note-ts"></div>
+    </div>
+
+    <div class="card hero-kids">
+      <div id="bigEmoji" class="hero-emoji">✈️</div>
+      <div id="bigHeadline" class="hero-title">Checking where Dad is...</div>
+      <div id="bigSub" class="hero-sub"></div>
+      <div id="sleepsPill" class="sleeps-pill hidden"></div>
+
+      <div id="skyStats" class="sky-stats hidden">
+        <div id="statAlt" class="sky-stat">☁️ Height: --</div>
+        <div id="statSpd" class="sky-stat">💨 Speed: --</div>
+      </div>
+
+      <div id="progWrap" class="prog-wrap">
+        <div class="prog-labels"><span id="progFrom">---</span><span id="progTo">---</span></div>
+        <div class="prog-bar">
+          <div id="progFill" class="prog-fill"></div>
+          <div id="progPlane" class="prog-plane" style="left:0%;">✈️</div>
+        </div>
+        <div id="progMeta" class="prog-meta"></div>
+      </div>
+
+      <div class="wave-row">
+        <button class="wave-btn" onclick="waveToDad(event)">👋 Wave to Dad!</button>
+        <span id="waveCount" style="font-weight:800;color:#be185d;font-size:0.88rem;"></span>
+      </div>
+    </div>
+
+    <div id="weatherGrid" class="weather-grid hidden">
+      <div class="w-card">
+        <div id="wDadEmoji" class="w-emoji">☀️</div>
+        <div>
+          <div id="wDadCity" class="w-city">Where Dad Is</div>
+          <div id="wDadTemp" class="w-temp">--°F</div>
+          <div id="wDadDesc" class="w-desc">...</div>
+        </div>
+      </div>
+      <div id="wHereCard" class="w-card" onclick="refreshDeviceWeather(true)" style="cursor:pointer;">
+        <div id="wHomeEmoji" class="w-emoji">🏡</div>
+        <div>
+          <div id="wHereCity" class="w-city">At Home</div>
+          <div id="wHomeTemp" class="w-temp">--°F</div>
+          <div id="wHomeDesc" class="w-desc">...</div>
+          <div id="wHereHint" style="font-size:0.72rem;font-weight:800;color:#0284c7;margin-top:2px;">📍 Tap to use my location</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="mapSlotKids"></div>
+
+    <div id="cityFactsCard" class="card hidden">
+      <div class="stops-title">📍 Places on Dad's Trip</div>
+      <div id="cityFactsList"></div>
+    </div>
+
+    <div id="passportCard" class="card hidden" style="border-color:#86efac;">
+      <div class="stops-title" style="color:#15803d;">🏆 Dad's Explorer Passport</div>
+      <div class="pass-grid">
+        <div class="pass-box"><div id="pMiles" class="pass-num">0</div><div class="pass-lbl">Miles Flown</div></div>
+        <div class="pass-box pass-link" onclick="setView('cities')"><div id="pCities" class="pass-num">0</div><div class="pass-lbl">Cities Visited</div><div class="pass-tap">Tap to view ▸</div></div>
+        <div class="pass-box pass-link" onclick="setView('states')"><div id="pStates" class="pass-num">0</div><div class="pass-lbl">States Visited</div><div class="pass-tap">Tap to view ▸</div></div>
+      </div>
+      <div id="pMoon" style="font-weight:800;color:#166534;font-size:0.92rem;margin-bottom:10px;text-align:center;"></div>
+      <div id="pStamps" class="stamps"></div>
+    </div>
+
+    <div id="funFact" class="fun-fact" onclick="nextFact()">
+      <div id="funFactText"></div>
+      <div style="font-size:0.76rem;opacity:0.75;margin-top:6px;">👆 Tap for another fun fact!</div>
+    </div>
+  </div>
+
+  <!-- PARENT VIEW -->
+  <div id="viewParent" class="hidden">
+    <div id="pHero" class="p-card p-hero">
+      <div id="pPill" class="p-pill">Loading</div>
+      <div id="pHeadline" class="p-h1">Loading schedule...</div>
+      <div id="pSubline" class="p-sub"></div>
+      <div class="p-box">🏡 <strong>Back Home:</strong> <span id="pHomeEta">--</span></div>
+      <div id="pHotelBox" class="p-box hidden"></div>
+      <div id="pTrackLinks" class="p-links hidden"></div>
+    </div>
+
+    <div class="p-card">
+      <div style="font-weight:700;font-size:0.95rem;">💬 Leave a Note for the Kids <span id="noteSavedMsg" style="color:#4ade80;font-size:0.82rem;margin-left:8px;"></span></div>
+      <div class="note-row">
+        <input id="dadNoteInput" type="text" maxlength="200" placeholder="e.g., Love you guys! Saw snow in Dayton today!"/>
+        <button onclick="saveNote()">Post to Kids View</button>
+        <button class="ghost" onclick="clearNote()">Clear</button>
+      </div>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.2);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div style="font-size:0.92rem;">
+          <span style="font-weight:700;">👋 Waves from the Kids:</span>
+          <span id="parentWaveCount" style="font-weight:800;color:#38bdf8;margin-left:6px;">0 waves</span>
+          <span id="parentWaveLast" style="color:#94a3b8;font-size:0.82rem;margin-left:6px;"></span>
+        </div>
+        <button class="p-btn ghost" onclick="resetWaves()" style="padding:6px 12px;font-size:0.82rem;">Reset Waves</button>
+      </div>
+    </div>
+
+    <div id="mapSlotParent"></div>
+
+    <div class="p-card">
+      <div id="pTripTitle" style="font-weight:800;margin-bottom:8px;">Current / Next Trip</div>
+      <div id="pLegsList"></div>
+    </div>
+
+    <div class="p-card">
+      <div style="font-weight:800;margin-bottom:8px;">Upcoming Schedule</div>
+      <div id="pUpcomingList"></div>
+    </div>
+
+    <div id="pFooter" style="text-align:center;color:#64748b;font-size:0.78rem;margin-top:8px;"></div>
+  </div>
+
+  <!-- CITIES VIEW -->
+  <div id="viewCities" class="hidden">
+    <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's Dad?</button>
+      <button class="pill-btn" onclick="setView('states')">🇺🇸 States Visited</button>
+    </div>
+    <div class="card" style="text-align:center;">
+      <h2 style="color:#0c4a6e;margin-bottom:4px;">🏙️ Cities Dad Has Visited</h2>
+      <div id="citiesSub" style="color:#475569;font-weight:700;font-size:0.94rem;"></div>
+    </div>
+    <div id="citiesGrid" class="city-grid"></div>
+  </div>
+
+  <!-- STATES VIEW -->
+  <div id="viewStates" class="hidden">
+    <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's Dad?</button>
+      <button class="pill-btn" onclick="setView('cities')">🏙️ Cities Visited</button>
+    </div>
+    <div class="card" style="text-align:center;border-color:#86efac;">
+      <h2 style="color:#15803d;margin-bottom:4px;">🇺🇸 States Dad Has Visited</h2>
+      <div id="statesSub" style="color:#475569;font-weight:700;font-size:0.94rem;margin-bottom:10px;"></div>
+      <div style="height:14px;background:#dcfce7;border-radius:999px;overflow:hidden;max-width:360px;margin:0 auto;border:2px solid #86efac;">
+        <div id="statesProgFill" style="height:100%;background:linear-gradient(90deg,#22c55e,#0ea5e9);width:0%;transition:width 0.5s;"></div>
+      </div>
+    </div>
+    <div id="statesGrid" class="state-grid"></div>
+  </div>
+
+  <!-- SHARED MAP CONTAINER (moved between Kids & Parent slots) -->
+  <div id="mapWrap" class="map-wrap hidden">
+    <div class="map-bar">
+      <div class="map-title">🗺️ Live Flight Map</div>
+      <div class="style-picker">
+        <button class="style-btn active" data-style="standard" onclick="setMapStyle('standard')">Standard</button>
+        <button class="style-btn" data-style="satellite" onclick="setMapStyle('satellite')">Satellite</button>
+        <button id="fsBtn" class="style-btn" onclick="toggleFullscreen()">⛶ Full Screen</button>
+      </div>
+    </div>
+    <div id="map"></div>
+  </div>
+</div>
+
+<!-- STATE CITIES POPUP MODAL -->
+<div id="stateModal" class="modal-bg" onclick="if(event.target===this)closeStateModal()">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeStateModal()">✕</button>
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding-right:36px;">
+      <div id="mFlag" class="flag-wrap" style="width:64px;height:42px;flex-shrink:0;"></div>
+      <div>
+        <div id="mTitle" style="font-size:1.3rem;font-weight:900;color:#0c4a6e;"></div>
+        <div id="mSub" style="font-size:0.84rem;font-weight:700;color:#64748b;"></div>
+      </div>
+    </div>
+    <div id="mList" style="display:flex;flex-direction:column;gap:10px;"></div>
+  </div>
+</div>
+
+<!-- SETUP / SHARE MODAL -->
+<div id="setupModal" class="modal-bg" onclick="if(event.target===this && cfg.icalUrl)closeSetup()">
+  <div class="modal-box">
+    <button id="setupCloseBtn" class="modal-close" onclick="closeSetup()">✕</button>
+    <h2 style="color:#0c4a6e;margin-bottom:6px;">✈️ Set Up Where's Dad?</h2>
+    <p style="font-size:0.86rem;color:#475569;margin-bottom:14px;line-height:1.4;">
+      Paste your published iCloud crew calendar link once. Everything runs in your browser — no server or API keys needed!
+    </p>
+    <div class="field">
+      <label>Published iCloud Calendar URL (webcal:// or https://)</label>
+      <input id="cfgIcal" type="url" placeholder="webcal://p149-caldav.icloud.com/published/2/..."/>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label>Home City</label>
+        <input id="cfgCity" type="text" placeholder="Atlanta, GA"/>
+      </div>
+      <div class="field">
+        <label>Home Base Airport (IATA)</label>
+        <input id="cfgIata" type="text" maxlength="4" placeholder="ATL"/>
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label>Home Latitude</label>
+        <input id="cfgLat" type="text" placeholder="33.6407"/>
+      </div>
+      <div class="field">
+        <label>Home Longitude</label>
+        <input id="cfgLon" type="text" placeholder="-84.4277"/>
+      </div>
+    </div>
+    <div class="field">
+      <label>Home Time Zone (IANA)</label>
+      <input id="cfgTz" type="text" placeholder="America/New_York"/>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+      <button class="setup-btn soft" type="button" onclick="autofillHomeFromGPS()">📍 Use My Location</button>
+      <button class="setup-btn" type="button" onclick="saveSetup()">💾 Save & Launch</button>
+      <button class="setup-btn green" type="button" onclick="copyShareLink()">📋 Copy Family Link</button>
+    </div>
+    <div id="setupMsg" style="font-size:0.82rem;font-weight:800;color:#16a34a;margin-top:10px;"></div>
+  </div>
+</div>
+
+<script src="./app.js"></script>
+</body>
+</html>
