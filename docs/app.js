@@ -71,13 +71,30 @@ function setMapStyle(style) {
   document.querySelectorAll(".style-btn[data-style]").forEach(b => b.classList.toggle("active", b.dataset.style === style));
 }
 
+function fitHomeCentered(pts, pad = 38) {
+  let maxDLat = 0, maxDLon = 0;
+  for (const [lat, lon] of (pts || [])) {
+    if (lat == null || lon == null) continue;
+    maxDLat = Math.max(maxDLat, Math.abs(lat - cfg.homeLat));
+    maxDLon = Math.max(maxDLon, Math.abs(lon - cfg.homeLon));
+  }
+  if (maxDLat < 0.05 && maxDLon < 0.05) {
+    map.setView([cfg.homeLat, cfg.homeLon], 7);
+    return;
+  }
+  map.fitBounds([
+    [cfg.homeLat - maxDLat, cfg.homeLon - maxDLon],
+    [cfg.homeLat + maxDLat, cfg.homeLon + maxDLon],
+  ], { padding: [pad, pad], maxZoom: 9 });
+}
+
 function toggleFullscreen() {
   const wrap = document.getElementById("mapWrap");
   const isFs = wrap.classList.toggle("fullscreen");
   document.getElementById("fsBtn").textContent = isFs ? "✕ Exit Full Screen" : "⛶ Full Screen";
   setTimeout(() => {
     map.invalidateSize();
-    if (lastBounds.length) map.fitBounds(lastBounds, { padding: [35, 35], maxZoom: 9 });
+    fitHomeCentered(lastBounds, 35);
   }, 120);
 }
 
@@ -716,7 +733,7 @@ function renderAll(d, force) {
   }
   lastBounds = bounds;
   if (bounds.length && (!hasFitBounds || force)) {
-    map.fitBounds(bounds, { padding: [38, 38], maxZoom: 9 });
+    fitHomeCentered(bounds, 38);
     hasFitBounds = true;
   }
 }
