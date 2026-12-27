@@ -372,23 +372,33 @@ function computePassport(events, nowSec) {
   const statesDetail = Object.values(stateMap).map(s => ({
     code: s.code, name: s.name, cities: [...s.cities].sort(), cities_count: s.cities.size, visits: s.visits
   })).sort((a, b) => a.name.localeCompare(b.name));
+  const COUNTRY_LABELS = { PR: "Puerto Rico", VI: "U.S. Virgin Islands", UK: "United Kingdom" };
+  const countryMap = {};
   const intlDetail = citiesDetail
     .filter(c => !(c.state && window.US_STATES && window.US_STATES[c.state]))
     .map(c => {
       const parts = c.city.split(",");
-      const country = (parts.length > 1 ? parts[parts.length - 1] : parts[0]).trim();
-      const iso = (window.COUNTRY_CODES && window.COUNTRY_CODES[country]) || "";
-      return { ...c, country, iso };
+      const rawCountry = (parts.length > 1 ? parts[parts.length - 1] : parts[0]).trim();
+      const country = COUNTRY_LABELS[rawCountry] || rawCountry;
+      const iso = (window.COUNTRY_CODES && (window.COUNTRY_CODES[rawCountry] || window.COUNTRY_CODES[country])) || "";
+      const item = { ...c, country, iso };
+      if (!countryMap[country]) {
+        countryMap[country] = { name: country, iso, cities: [], cities_count: 0, visits: 0 };
+      }
+      countryMap[country].cities.push(item);
+      countryMap[country].cities_count = countryMap[country].cities.length;
+      countryMap[country].visits += c.visits;
+      return item;
     });
-  const countriesCount = new Set(intlDetail.map(c => c.country)).size;
+  const countriesDetail = Object.values(countryMap).sort((a, b) => a.name.localeCompare(b.name));
   return {
     total_legs: totalLegs, total_miles: Math.round(totalMiles),
     earth_laps: Number((totalMiles / 24901).toFixed(2)),
     moon_pct: Number(((totalMiles / 238855) * 100).toFixed(1)),
     cities_count: citiesDetail.length, states_count: statesDetail.length,
-    intl_count: intlDetail.length, countries_count: countriesCount,
+    intl_count: intlDetail.length, countries_count: countriesDetail.length,
     states: Object.keys(stateMap).sort(), cities_detail: citiesDetail, states_detail: statesDetail,
-    intl_detail: intlDetail
+    intl_detail: intlDetail, countries_detail: countriesDetail
   };
 }
 
@@ -688,24 +698,16 @@ function renderAll(d, force) {
         <div class="state-sub">${s.cities_count} ${s.cities_count === 1 ? "city" : "cities"} ▸</div>
       </button>`).join("");
 
-    const intlList = p.intl_detail || [];
-    document.getElementById("intlSub").textContent = intlList.length
-      ? `${intlList.length} international ${intlList.length === 1 ? "destination" : "destinations"} across ${p.countries_count} ${p.countries_count === 1 ? "country" : "countries"}!`
+    const cList = p.countries_detail || [];
+    document.getElementById("intlSub").textContent = cList.length
+      ? `${cList.length} ${cList.length === 1 ? "country" : "countries"} (${p.intl_count} ${p.intl_count === 1 ? "city" : "cities"}) explored — tap any country!`
       : "No international stamps yet — stay tuned for Dad's next overseas adventure! ✈️";
-    document.getElementById("intlGrid").innerHTML = intlList.length
-      ? intlList.map(c => `
-        <div class="city-card">
-          <div class="city-top">
-            <div style="display:flex;align-items:center;gap:8px;">
-              ${c.iso ? `<img src="https://flagcdn.com/w80/${c.iso}.png" alt="${c.country}" style="width:30px;height:20px;object-fit:cover;border-radius:4px;border:1px solid #cbd5e1;">` : "🌎"}
-              <div class="city-name">${c.city}</div>
-            </div>
-            <span class="iata-badge">${c.iata}</span>
-          </div>
-          <div class="city-meta">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>
-          ${c.fact ? `<div class="city-fact">${c.fact}</div>` : ""}
-        </div>`).join("")
-      : "";
+    document.getElementById("intlGrid").innerHTML = cList.map(co => `
+      <button type="button" class="state-card" onclick="openCountryModal(${JSON.stringify(co.name).replace(/"/g, '&quot;')})">
+        <div class="flag-wrap">${co.iso ? `<img src="https://flagcdn.com/w160/${co.iso}.png" alt="${co.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='🌎'">` : "🌎"}</div>
+        <div class="state-name">${co.name}</div>
+        <div class="state-sub">${co.cities_count} ${co.cities_count === 1 ? "city" : "cities"} ▸</div>
+      </button>`).join("");
   }
 
   // Parent View
@@ -825,6 +827,23 @@ function openStateModal(code) {
   document.getElementById("mSub").textContent = `${st.cities_count} ${st.cities_count === 1 ? "city" : "cities"} visited • ${st.visits} flight visits`;
   const cities = lastData.passport.cities_detail.filter(c => c.state === code);
   document.getElementById("mList").innerHTML = cities.map(c => `
+    <div style="background:#f0f9ff;border:2px solid #bae6fd;border-radius:16px;padding:12px 14px;">
+      <div class="city-top"><div class="city-name">✈️ ${c.city}</div><span class="iata-badge">${c.iata}</span></div>
+      <div class="city-meta" style="margin-top:3px;">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>
+      ${c.fact ? `<div class="city-fact" style="margin-top:5px;">${c.fact}</div>` : ""}
+    </div>`).join("");
+  document.getElementById("stateModal").classList.add("open");
+}
+function openCountryModal(countryName) {
+  if (!lastData || !lastData.passport) return;
+  const co = (lastData.passport.countries_detail || []).find(c => c.name === countryName);
+  if (!co) return;
+  document.getElementById("mFlag").innerHTML = co.iso
+    ? `<img src="https://flagcdn.com/w160/${co.iso}.png" alt="${co.name} flag" onerror="this.parentElement.innerHTML='🌎'">`
+    : "🌎";
+  document.getElementById("mTitle").textContent = co.name;
+  document.getElementById("mSub").textContent = `${co.cities_count} ${co.cities_count === 1 ? "city" : "cities"} visited • ${co.visits} flight visits`;
+  document.getElementById("mList").innerHTML = co.cities.map(c => `
     <div style="background:#f0f9ff;border:2px solid #bae6fd;border-radius:16px;padding:12px 14px;">
       <div class="city-top"><div class="city-name">✈️ ${c.city}</div><span class="iata-badge">${c.iata}</span></div>
       <div class="city-meta" style="margin-top:3px;">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>

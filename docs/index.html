@@ -371,13 +371,16 @@
   <div id="viewIntl" class="hidden">
     <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
       <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's Dad?</button>
-      <button class="pill-btn" onclick="setView('states')">🇺🇸 States Visited</button>
+      <div style="display:flex;gap:8px;">
+        <button class="pill-btn" onclick="setView('states')">🇺🇸 States</button>
+        <button class="pill-btn" onclick="setView('kids')">✕ Close</button>
+      </div>
     </div>
     <div class="card" style="text-align:center;border-color:#7dd3fc;">
       <h2 style="color:#0369a1;margin-bottom:4px;">🌎 International Destinations</h2>
       <div id="intlSub" style="color:#475569;font-weight:700;font-size:0.94rem;"></div>
     </div>
-    <div id="intlGrid" class="city-grid"></div>
+    <div id="intlGrid" class="state-grid"></div>
   </div>
 
   <!-- SHARED MAP CONTAINER (moved between Kids & Parent slots) -->
