@@ -72,6 +72,7 @@ function setMapStyle(style) {
 }
 
 function fitHomeCentered(pts, pad = 38) {
+  map.invalidateSize(false);
   let maxDLat = 0, maxDLon = 0;
   for (const [lat, lon] of (pts || [])) {
     if (lat == null || lon == null) continue;
@@ -733,8 +734,9 @@ function renderAll(d, force) {
   }
   lastBounds = bounds;
   if (bounds.length && (!hasFitBounds || force)) {
-    fitHomeCentered(bounds, 38);
     hasFitBounds = true;
+    fitHomeCentered(bounds, 38);
+    setTimeout(() => fitHomeCentered(lastBounds, 38), 100);
   }
 }
 
