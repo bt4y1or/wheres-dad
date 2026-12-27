@@ -516,8 +516,9 @@ function renderAll(d, force) {
   const skyLbl = d.dad_sky_phase === "night" ? "🌙 Nighttime" : (d.dad_sky_phase === "sunset" ? "🌅 Sunset" : "☀️ Daytime");
   document.getElementById("dadClockPill").textContent = `${skyLbl} where Dad is • ${d.dad_local_time}`;
 
-  // Waves sync
-  waves = (d.waves && d.waves.count) || 0;
+  // Waves sync (preserve unsent batched waves until 5-min flush)
+  serverWaves = (d.waves && d.waves.count) || 0;
+  waves = serverWaves + pendingWaves;
   renderWaveCount();
 
   // Dad Note
@@ -753,15 +754,47 @@ function openStateModal(code) {
 }
 function closeStateModal() { document.getElementById("stateModal").classList.remove("open"); }
 
+let serverWaves = 0;
+let pendingWaves = 0;
+let waveFlushTimer = null;
+const WAVE_BATCH_DELAY_MS = 5 * 60 * 1000;
+
 function renderWaveCount() {
   document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} to Dad! 💙` : "";
 }
-function waveToDad(ev) {
-  waves++; renderWaveCount();
-  if (familyId) {
-    fetch(`${WORKER_URL}/wave?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tz: cfg.homeTz }) })
-      .then(r => r.ok ? r.json() : null).then(w => { if (w && typeof w.count === "number") { waves = w.count; renderWaveCount(); } }).catch(() => {});
+
+function flushWaves(useKeepalive = false) {
+  if (waveFlushTimer) { clearTimeout(waveFlushTimer); waveFlushTimer = null; }
+  if (!familyId || pendingWaves <= 0) return;
+  const delta = pendingWaves;
+  pendingWaves = 0;
+  const payload = JSON.stringify({ delta, tz: cfg.homeTz });
+  const url = `${WORKER_URL}/wave?fid=${familyId}`;
+  if (useKeepalive && navigator.sendBeacon) {
+    navigator.sendBeacon(url, new Blob([payload], { type: "application/json" }));
+    return;
   }
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: useKeepalive })
+    .then(r => r.ok ? r.json() : null)
+    .then(w => {
+      if (w && typeof w.count === "number") {
+        serverWaves = w.count;
+        waves = serverWaves + pendingWaves;
+        renderWaveCount();
+      }
+    })
+    .catch(() => { pendingWaves += delta; });
+}
+
+window.addEventListener("pagehide", () => flushWaves(true));
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushWaves(true); });
+
+function waveToDad(ev) {
+  pendingWaves++;
+  waves = serverWaves + pendingWaves;
+  renderWaveCount();
+  if (waveFlushTimer) clearTimeout(waveFlushTimer);
+  waveFlushTimer = setTimeout(() => flushWaves(false), WAVE_BATCH_DELAY_MS);
   const icons = ["👋", "✈️", "⭐", "💙", "🎉", "☁️"];
   const x0 = ev.clientX || window.innerWidth / 2, y0 = ev.clientY || window.innerHeight / 2;
   for (let i = 0; i < 12; i++) {
@@ -783,7 +816,7 @@ async function clearNote() { document.getElementById("dadNoteInput").value = "";
 async function resetWaves() {
   if (!familyId) return;
   const r = await fetch(`${WORKER_URL}/wave/reset?fid=${familyId}`, { method: "POST" });
-  if (r.ok) { waves = 0; renderWaveCount(); document.getElementById("parentWaveCount").textContent = "0 waves"; document.getElementById("parentWaveLast").textContent = ""; }
+  if (r.ok) { serverWaves = 0; pendingWaves = 0; waves = 0; if (waveFlushTimer) { clearTimeout(waveFlushTimer); waveFlushTimer = null; } renderWaveCount(); document.getElementById("parentWaveCount").textContent = "0 waves"; document.getElementById("parentWaveLast").textContent = ""; }
 }
 
 function applyHereWeather() {
