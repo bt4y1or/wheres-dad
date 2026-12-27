@@ -349,7 +349,7 @@ async function load(force = false) {
   try {
     // 1. Fetch & parse ICS (15m cache unless force)
     if (force || !icsCache.events.length || Date.now() - icsCache.ts > 900000) {
-      const icsRes = await fetch(`${WORKER_URL}/ics?url=${encodeURIComponent(cfg.icalUrl)}${force ? "&refresh=1" : ""}`);
+      const icsRes = await fetch(`${WORKER_URL}/ics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: cfg.icalUrl }) });
       if (!icsRes.ok) throw new Error("Could not load calendar (" + icsRes.status + ")");
       const icsText = await icsRes.text();
       icsCache = { ts: Date.now(), events: parseIcs(icsText) };
