@@ -372,12 +372,23 @@ function computePassport(events, nowSec) {
   const statesDetail = Object.values(stateMap).map(s => ({
     code: s.code, name: s.name, cities: [...s.cities].sort(), cities_count: s.cities.size, visits: s.visits
   })).sort((a, b) => a.name.localeCompare(b.name));
+  const intlDetail = citiesDetail
+    .filter(c => !(c.state && window.US_STATES && window.US_STATES[c.state]))
+    .map(c => {
+      const parts = c.city.split(",");
+      const country = (parts.length > 1 ? parts[parts.length - 1] : parts[0]).trim();
+      const iso = (window.COUNTRY_CODES && window.COUNTRY_CODES[country]) || "";
+      return { ...c, country, iso };
+    });
+  const countriesCount = new Set(intlDetail.map(c => c.country)).size;
   return {
     total_legs: totalLegs, total_miles: Math.round(totalMiles),
     earth_laps: Number((totalMiles / 24901).toFixed(2)),
     moon_pct: Number(((totalMiles / 238855) * 100).toFixed(1)),
     cities_count: citiesDetail.length, states_count: statesDetail.length,
-    states: Object.keys(stateMap).sort(), cities_detail: citiesDetail, states_detail: statesDetail
+    intl_count: intlDetail.length, countries_count: countriesCount,
+    states: Object.keys(stateMap).sort(), cities_detail: citiesDetail, states_detail: statesDetail,
+    intl_detail: intlDetail
   };
 }
 
@@ -654,6 +665,7 @@ function renderAll(d, force) {
     document.getElementById("pMiles").textContent = p.total_miles.toLocaleString();
     document.getElementById("pCities").textContent = p.cities_count;
     document.getElementById("pStates").textContent = p.states_count;
+    document.getElementById("pIntl").textContent = p.intl_count || 0;
     document.getElementById("pMoon").textContent = `🌍 That's ${p.earth_laps}x around the Earth — and ${p.moon_pct}% of the way to the Moon! 🚀`;
     document.getElementById("pStamps").innerHTML = p.states.map(st => `<span class="stamp" onclick="setView('states')">⭐ ${st}</span>`).join("");
 
@@ -675,6 +687,25 @@ function renderAll(d, force) {
         <div class="state-name">${s.name}</div>
         <div class="state-sub">${s.cities_count} ${s.cities_count === 1 ? "city" : "cities"} ▸</div>
       </button>`).join("");
+
+    const intlList = p.intl_detail || [];
+    document.getElementById("intlSub").textContent = intlList.length
+      ? `${intlList.length} international ${intlList.length === 1 ? "destination" : "destinations"} across ${p.countries_count} ${p.countries_count === 1 ? "country" : "countries"}!`
+      : "No international stamps yet — stay tuned for Dad's next overseas adventure! ✈️";
+    document.getElementById("intlGrid").innerHTML = intlList.length
+      ? intlList.map(c => `
+        <div class="city-card">
+          <div class="city-top">
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${c.iso ? `<img src="https://flagcdn.com/w80/${c.iso}.png" alt="${c.country}" style="width:30px;height:20px;object-fit:cover;border-radius:4px;border:1px solid #cbd5e1;">` : "🌎"}
+              <div class="city-name">${c.city}</div>
+            </div>
+            <span class="iata-badge">${c.iata}</span>
+          </div>
+          <div class="city-meta">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>
+          ${c.fact ? `<div class="city-fact">${c.fact}</div>` : ""}
+        </div>`).join("")
+      : "";
   }
 
   // Parent View
@@ -776,6 +807,7 @@ function setView(v) {
   document.getElementById("viewParent").classList.toggle("hidden", v !== "parent");
   document.getElementById("viewCities").classList.toggle("hidden", v !== "cities");
   document.getElementById("viewStates").classList.toggle("hidden", v !== "states");
+  document.getElementById("viewIntl").classList.toggle("hidden", v !== "intl");
   document.getElementById("btnViewKids").classList.toggle("hidden", v === "kids");
   document.getElementById("btnViewParent").classList.toggle("hidden", v === "parent");
   const mw = document.getElementById("mapWrap");
