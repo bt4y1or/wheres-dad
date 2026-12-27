@@ -1,20 +1,48 @@
 const WORKER_URL = "https://wheres-dad-api.bt4y1or.workers.dev";
 const CFG_KEY = "wheres_dad_cfg_v1";
 
-const PILOT_FACTS = [
-  "🛫 Commercial jets cruise around 35,000 feet — higher than Mount Everest!",
-  "💨 At cruising speed, an airliner flies about 500 miles per hour — 7 times faster than a car on the highway!",
-  "☁️ The fluffy clouds you see from the ground are usually below where Dad flies — up high it's almost always sunny!",
-  "🧭 Pilots use a special alphabet so letters never sound alike: Alpha, Bravo, Charlie, Delta!",
-  "🌍 The Earth is 24,901 miles around — commercial pilots fly that distance several times every year!",
-  "📡 Airplanes broadcast their exact position every second using ADS-B radio signals — that's how this map tracks Dad live!",
-  "🛬 Every runway is numbered by its compass direction — Runway 27 points west (270 degrees)!",
-  "🌡️ Outside the airplane window at cruising altitude, the air is around -60°F — colder than the North Pole!",
-  "⛽ Jet fuel is specially formulated so it won't freeze even at -50°F high in the sky!",
-  "🔦 Those blinking red, green, and white lights on airplane wings help pilots tell which way another plane is flying at night!",
-  "📏 Pilots measure speed in knots and height in feet — 1 knot is about 1.15 miles per hour!",
-  "🎧 Air Traffic Controllers guide planes safely from takeoff to landing like invisible highways in the sky!",
-];
+let activeFacts = (window.GENERAL_PILOT_FACTS || []).slice();
+let activeAircraftFamily = null;
+
+function detectAircraftFamily(code) {
+  const c = String(code || "").trim().toUpperCase();
+  if (!c) return null;
+  if (/^(B?717|712)/.test(c)) return "717";
+  if (/^(A?22[013]|BCS[13])/.test(c)) return "220";
+  if (/^(A?319|A?320|A?321|32[NQ])/.test(c)) return "320";
+  if (/^(B?73[789]|73[HJR])/.test(c)) return "737";
+  if (/^(B?75[237]|75[DGHSY])/.test(c)) return "757";
+  if (/^(B?76[347]|76[DKLZ])/.test(c)) return "767";
+  if (/^(A?33[0239]|3M[23])/.test(c)) return "330";
+  if (/^(A?35[09]|35[HL])/.test(c)) return "350";
+  return null;
+}
+
+function updatePilotFactsPool(events, activeLeg, nextLeg) {
+  let fam = detectAircraftFamily(activeLeg && activeLeg.aircraft) || detectAircraftFamily(nextLeg && nextLeg.aircraft);
+  if (!fam && events && events.length) {
+    const counts = {};
+    for (const ev of events) {
+      if (ev.kind !== "trip") continue;
+      for (const leg of (ev.legs || [])) {
+        const f = detectAircraftFamily(leg.aircraft);
+        if (f) counts[f] = (counts[f] || 0) + 1;
+      }
+    }
+    let best = null, bestN = 0;
+    for (const [k, n] of Object.entries(counts)) {
+      if (n > bestN) { best = k; bestN = n; }
+    }
+    fam = best;
+  }
+  if (fam === activeAircraftFamily && activeFacts.length) return;
+  activeAircraftFamily = fam;
+  const gen = window.GENERAL_PILOT_FACTS || [];
+  const spec = (fam && window.AIRCRAFT_FACTS && window.AIRCRAFT_FACTS[fam]) ? window.AIRCRAFT_FACTS[fam] : [];
+  activeFacts = gen.concat(spec);
+  if (factIdx >= activeFacts.length) factIdx = Math.floor(Math.random() * Math.max(1, activeFacts.length));
+  showFact();
+}
 
 const MONTH_MAP = { JAN:0, FEB:1, MAR:2, APR:3, MAY:4, JUN:5, JUL:6, AUG:7, SEP:8, OCT:9, NOV:10, DEC:11 };
 
@@ -31,7 +59,7 @@ let currentView = "kids";
 let familyId = null;
 let lastData = null;
 let waves = 0;
-let factIdx = Math.floor(Math.random() * PILOT_FACTS.length);
+let factIdx = Math.floor(Math.random() * Math.max(1, activeFacts.length));
 let deviceWeather = null;
 let deviceWeatherTs = 0;
 let lastHomeWeather = null;
@@ -99,8 +127,8 @@ function toggleFullscreen() {
   }, 120);
 }
 
-function showFact() { document.getElementById("funFactText").textContent = "⭐ Fun Pilot Fact: " + PILOT_FACTS[factIdx]; }
-function nextFact() { factIdx = (factIdx + 1) % PILOT_FACTS.length; showFact(); }
+function showFact() { if (!activeFacts.length) return; document.getElementById("funFactText").textContent = "⭐ Fun Pilot Fact: " + activeFacts[factIdx % activeFacts.length]; }
+function nextFact() { if (!activeFacts.length) return; factIdx = (factIdx + 1) % activeFacts.length; showFact(); }
 showFact();
 
 function shortCity(c) { return (c || "").split(",")[0].trim() || c || ""; }
@@ -330,7 +358,7 @@ function computePassport(events, nowSec) {
           };
         }
         cityMap[cname].visits++;
-        if (stCode) {
+        if (stCode && window.US_STATES && window.US_STATES[stCode]) {
           if (!stateMap[stCode]) {
             stateMap[stCode] = { code: stCode, name: (window.US_STATES && window.US_STATES[stCode]) || stCode, cities: new Set(), visits: 0 };
           }
@@ -516,6 +544,7 @@ async function load(force = false) {
       updated_at: fmtInTz(nowSec, cfg.homeTz, { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true }),
     };
 
+    updatePilotFactsPool(events, activeLeg, nextLeg);
     isFlying = (statusMode === "inflight");
     renderAll(lastData, force);
   } catch (e) {
