@@ -232,23 +232,27 @@ def parse_trip_description(desc, event_start_dt):
     layovers = []
     cur_date = event_start_dt.date() if event_start_dt else date.today()
     base_year = cur_date.year
+    pending_rpt = None
 
     i = 0
     while i < len(lines):
         ln = lines[i]
-        m_rpt = re.match(r"^Rpt-\s*\d{4}\s+(\d{1,2})([A-Z]{3})", ln, re.I)
+        m_rpt = re.match(r"^Rpt-\s*(\d{2})(\d{2})(?:\s+(\d{1,2})([A-Z]{3}))?", ln, re.I)
         if m_rpt:
-            day_num = int(m_rpt.group(1))
-            mon_num = MONTH_MAP.get(m_rpt.group(2).upper(), cur_date.month)
-            yr = base_year
-            if event_start_dt and event_start_dt.month == 12 and mon_num == 1:
-                yr = base_year + 1
-            elif event_start_dt and event_start_dt.month == 1 and mon_num == 12:
-                yr = base_year - 1
-            try:
-                cur_date = date(yr, mon_num, day_num)
-            except ValueError:
-                pass
+            rh, rm = int(m_rpt.group(1)), int(m_rpt.group(2))
+            if m_rpt.group(3) and m_rpt.group(4):
+                day_num = int(m_rpt.group(3))
+                mon_num = MONTH_MAP.get(m_rpt.group(4).upper(), cur_date.month)
+                yr = base_year
+                if event_start_dt and event_start_dt.month == 12 and mon_num == 1:
+                    yr = base_year + 1
+                elif event_start_dt and event_start_dt.month == 1 and mon_num == 12:
+                    yr = base_year - 1
+                try:
+                    cur_date = date(yr, mon_num, day_num)
+                except ValueError:
+                    pass
+            pending_rpt = (cur_date, rh, rm)
             i += 1
             continue
 
@@ -267,7 +271,20 @@ def parse_trip_description(desc, event_start_dt):
             arr_dt = datetime(cur_date.year, cur_date.month, cur_date.day, ah, am, tzinfo=ZoneInfo(dst_info["tz"]))
             if arr_dt <= dep_dt:
                 arr_dt += timedelta(days=1)
+            report_utc = None
+            report_local = None
+            if pending_rpt is not None:
+                r_date, rh, rm = pending_rpt
+                try:
+                    rpt_dt = datetime(r_date.year, r_date.month, r_date.day, rh, rm, tzinfo=ZoneInfo(org_info["tz"]))
+                    report_utc = rpt_dt.astimezone(ZoneInfo("UTC")).timestamp()
+                    report_local = rpt_dt.strftime("%I:%M %p").lstrip("0")
+                except ValueError:
+                    pass
+                pending_rpt = None
             legs.append({
+                "report_utc": report_utc,
+                "report_local": report_local,
                 "flight": flt,
                 "callsign": "DAL" + flt[2:],
                 "origin": org,
@@ -654,6 +671,12 @@ def compute_status(force=False):
         dad_sky_phase = "night"
     dad_local_time = dad_now.strftime("%I:%M %p %Z").lstrip("0")
 
+    dad_sleeping = False
+    if status_mode == "layover" and next_leg:
+        rpt_utc = next_leg.get("report_utc") or (next_leg["dep_utc"] - 3600)
+        secs_to_report = rpt_utc - now_ts
+        dad_sleeping = (3600 <= secs_to_report <= 36000)
+
     # Live weather: Dad's current city (or dest when airborne) vs Home
     weather_home = fetch_weather(HOME_LAT, HOME_LON)
     weather_dad = weather_home if status_mode == "home" else fetch_weather(current_lat, current_lon)
@@ -736,6 +759,7 @@ def compute_status(force=False):
         "current_lat": current_lat,
         "current_lon": current_lon,
         "dad_sky_phase": dad_sky_phase,
+        "dad_sleeping": dad_sleeping,
         "dad_local_time": dad_local_time,
         "weather_dad": weather_dad,
         "weather_home": weather_home,
@@ -1530,8 +1554,8 @@ async function load(force=false) {
         sky.style.display = 'grid';
       }
     } else if (d.status_mode === 'layover') {
-      emoji.textContent = d.dad_sky_phase === 'night' ? '🌙😴' : '🏨🧳';
-      head.textContent = d.dad_sky_phase === 'night'
+      emoji.textContent = d.dad_sleeping ? '🌙😴' : '🏨🧳';
+      head.textContent = d.dad_sleeping
         ? `Shh... Dad is sleeping in ${shortCity(d.current_city)}!`
         : `Dad is resting in ${shortCity(d.current_city)}!`;
       sub.textContent = d.next_leg
