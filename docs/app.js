@@ -66,8 +66,10 @@ let lastHomeWeather = null;
 let icsCache = { ts: 0, events: [] };
 let weatherCache = {};
 let hasFitBounds = false;
+let lastMapMode = null;
 let lastFocusCenter = null;
 let lastFocusPts = [];
+let lastFocusZoom = null;
 let isFlying = false;
 let pollTimer = null;
 
@@ -100,8 +102,16 @@ function setMapStyle(style) {
   document.querySelectorAll(".style-btn[data-style]").forEach(b => b.classList.toggle("active", b.dataset.style === style));
 }
 
-function fitDadCentered(center, pts, pad = 42) {
+function applyMapFocus(mode, center, pts, zoom, pad = 42) {
   map.invalidateSize(false);
+  if (mode === "taxi" && center && center[0] != null) {
+    map.setView(center, zoom || 14);
+    return;
+  }
+  if (mode === "airborne" && pts && pts.length >= 2) {
+    map.fitBounds(pts, { padding: [pad, pad], maxZoom: 10 });
+    return;
+  }
   const cLat = (center && center[0] != null) ? center[0] : cfg.homeLat;
   const cLon = (center && center[1] != null) ? center[1] : cfg.homeLon;
   let maxDLat = 0, maxDLon = 0;
@@ -126,7 +136,7 @@ function toggleFullscreen() {
   document.getElementById("fsBtn").textContent = isFs ? "✕ Exit Full Screen" : "⛶ Full Screen";
   setTimeout(() => {
     map.invalidateSize();
-    fitDadCentered(lastFocusCenter, lastFocusPts, 38);
+    applyMapFocus(lastMapMode, lastFocusCenter, lastFocusPts, lastFocusZoom, 38);
   }, 120);
 }
 
@@ -842,27 +852,46 @@ function renderAll(d, force) {
       .addTo(layerGroup);
     bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
   }
-  // Focus map on Dad's current location, zoomed to include his next destination
+  // Map framing:
+  // - Taxiing (ADS-B on ground): zoom tightly onto the airport around Dad's plane (zoom 14)
+  // - Airborne (ADS-B in flight): frame departure + arrival + live aircraft
+  // - Other states: center on Dad's current location zoomed to include next destination
+  let mapMode = "default";
   let dadCenter = [d.current_lat != null ? d.current_lat : cfg.homeLat, d.current_lon != null ? d.current_lon : cfg.homeLon];
   const focusPts = [];
-  if (d.live_adsb && d.live_adsb.lat != null) {
+  let focusZoom = null;
+
+  if (d.live_adsb && d.live_adsb.lat != null && d.live_adsb.on_ground) {
+    mapMode = "taxi";
     dadCenter = [d.live_adsb.lat, d.live_adsb.lon];
-  } else if (d.active_leg) {
-    const oInfo = airportInfo(d.active_leg.origin);
-    dadCenter = [oInfo.lat, oInfo.lon];
+    focusPts.push(dadCenter);
+    focusZoom = 14;
+  } else if (d.live_adsb && d.live_adsb.lat != null && d.active_leg) {
+    mapMode = "airborne";
+    const oInfo = airportInfo(d.active_leg.origin), dstInfo = airportInfo(d.active_leg.dest);
+    dadCenter = [d.live_adsb.lat, d.live_adsb.lon];
+    focusPts.push([oInfo.lat, oInfo.lon], [dstInfo.lat, dstInfo.lon], dadCenter);
+  } else {
+    if (d.active_leg) {
+      const oInfo = airportInfo(d.active_leg.origin);
+      dadCenter = [oInfo.lat, oInfo.lon];
+    }
+    focusPts.push(dadCenter);
+    const destLeg = d.active_leg || d.next_leg;
+    if (destLeg) {
+      const dstInfo = airportInfo(destLeg.dest);
+      focusPts.push([dstInfo.lat, dstInfo.lon]);
+    }
   }
-  focusPts.push(dadCenter);
-  const destLeg = d.active_leg || d.next_leg;
-  if (destLeg) {
-    const dstInfo = airportInfo(destLeg.dest);
-    focusPts.push([dstInfo.lat, dstInfo.lon]);
-  }
+  const modeChanged = mapMode !== lastMapMode;
+  lastMapMode = mapMode;
   lastFocusCenter = dadCenter;
   lastFocusPts = focusPts;
-  if (!hasFitBounds || force) {
+  lastFocusZoom = focusZoom;
+  if (!hasFitBounds || force || modeChanged) {
     hasFitBounds = true;
-    fitDadCentered(lastFocusCenter, lastFocusPts, 42);
-    setTimeout(() => fitDadCentered(lastFocusCenter, lastFocusPts, 42), 100);
+    applyMapFocus(lastMapMode, lastFocusCenter, lastFocusPts, lastFocusZoom, 42);
+    setTimeout(() => applyMapFocus(lastMapMode, lastFocusCenter, lastFocusPts, lastFocusZoom, 42), 100);
   }
 }
 
