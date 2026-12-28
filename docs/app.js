@@ -1073,6 +1073,35 @@ function schedulePoll() {
 }
 
 // Setup & Shareable Family Link (#cfg=...)
+const US_STATE_NAMES = {
+  AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",
+  DC:"District of Columbia",FL:"Florida",GA:"Georgia",HI:"Hawaii",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",
+  KS:"Kansas",KY:"Kentucky",LA:"Louisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Michigan",MN:"Minnesota",
+  MS:"Mississippi",MO:"Missouri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"New Hampshire",NJ:"New Jersey",
+  NM:"New Mexico",NY:"New York",NC:"North Carolina",ND:"North Dakota",OH:"Ohio",OK:"Oklahoma",OR:"Oregon",
+  PA:"Pennsylvania",RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",TX:"Texas",UT:"Utah",
+  VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming",PR:"Puerto Rico",
+  AB:"Alberta",BC:"British Columbia",MB:"Manitoba",NB:"New Brunswick",NL:"Newfoundland and Labrador",
+  NS:"Nova Scotia",ON:"Ontario",PE:"Prince Edward Island",QC:"Quebec",SK:"Saskatchewan"
+};
+const US_STATE_TZ = {
+  AL:"America/Chicago",AK:"America/Anchorage",AZ:"America/Phoenix",AR:"America/Chicago",CA:"America/Los_Angeles",
+  CO:"America/Denver",CT:"America/New_York",DE:"America/New_York",DC:"America/New_York",FL:"America/New_York",
+  GA:"America/New_York",HI:"Pacific/Honolulu",ID:"America/Boise",IL:"America/Chicago",IN:"America/Indiana/Indianapolis",
+  IA:"America/Chicago",KS:"America/Chicago",KY:"America/New_York",LA:"America/Chicago",ME:"America/New_York",
+  MD:"America/New_York",MA:"America/New_York",MI:"America/Detroit",MN:"America/Chicago",MS:"America/Chicago",
+  MO:"America/Chicago",MT:"America/Denver",NE:"America/Chicago",NV:"America/Los_Angeles",NH:"America/New_York",
+  NJ:"America/New_York",NM:"America/Denver",NY:"America/New_York",NC:"America/New_York",ND:"America/Chicago",
+  OH:"America/New_York",OK:"America/Chicago",OR:"America/Los_Angeles",PA:"America/New_York",RI:"America/New_York",
+  SC:"America/New_York",SD:"America/Chicago",TN:"America/Chicago",TX:"America/Chicago",UT:"America/Denver",
+  VT:"America/New_York",VA:"America/New_York",WA:"America/Los_Angeles",WV:"America/New_York",WI:"America/Chicago",
+  WY:"America/Denver",PR:"America/Puerto_Rico"
+};
+let cityLookupTimer = null;
+let cityLookupSeq = 0;
+let lastResolvedCity = "";
+let tzManualOverride = false;
+
 function openSetup() {
   document.getElementById("cfgIcal").value = cfg.icalUrl || "";
   document.getElementById("cfgCity").value = cfg.homeCity || "";
@@ -1081,10 +1110,89 @@ function openSetup() {
   document.getElementById("cfgLon").value = cfg.homeLon ?? "";
   document.getElementById("cfgTz").value = cfg.homeTz || "America/New_York";
   document.getElementById("setupMsg").textContent = "";
+  lastResolvedCity = (cfg.homeCity || "").trim().toLowerCase();
+  tzManualOverride = false;
   document.getElementById("setupCloseBtn").style.display = cfg.icalUrl ? "block" : "none";
   document.getElementById("setupModal").classList.add("open");
 }
 function closeSetup() { document.getElementById("setupModal").classList.remove("open"); }
+
+function onHomeCityInput() {
+  tzManualOverride = false;
+  if (cityLookupTimer) clearTimeout(cityLookupTimer);
+  cityLookupTimer = setTimeout(() => syncHomeCityLocation(false), 450);
+}
+
+function onHomeIataChange() {
+  const iata = document.getElementById("cfgIata").value.trim().toUpperCase();
+  const ap = window.AIRPORTS && window.AIRPORTS[iata];
+  if (!ap) return;
+  const cityEl = document.getElementById("cfgCity");
+  if (!cityEl.value.trim()) {
+    cityEl.value = ap.city;
+    document.getElementById("cfgLat").value = ap.lat.toFixed(4);
+    document.getElementById("cfgLon").value = ap.lon.toFixed(4);
+    if (!tzManualOverride && ap.tz) document.getElementById("cfgTz").value = ap.tz;
+    lastResolvedCity = ap.city.toLowerCase();
+  }
+}
+
+async function syncHomeCityLocation(silent = false) {
+  if (cityLookupTimer) { clearTimeout(cityLookupTimer); cityLookupTimer = null; }
+  const raw = document.getElementById("cfgCity").value.trim();
+  if (!raw || raw.length < 2) return;
+  const key = raw.toLowerCase();
+  const seq = ++cityLookupSeq;
+  const parts = raw.split(",").map(s => s.trim()).filter(Boolean);
+  const cityQuery = parts[0] || raw;
+  const regionRaw = parts[1] || "";
+  const regionUpper = regionRaw.toUpperCase();
+  const regionFull = US_STATE_NAMES[regionUpper] || regionRaw;
+
+  // Instant offline timezone hint from US state code while geocoder loads
+  if (!tzManualOverride && US_STATE_TZ[regionUpper]) {
+    document.getElementById("cfgTz").value = US_STATE_TZ[regionUpper];
+  }
+
+  try {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityQuery)}&count=10&language=en&format=json`;
+    const data = await fetch(url).then(r => r.json());
+    if (seq !== cityLookupSeq) return;
+    const results = (data && data.results) || [];
+    let hit = null;
+    if (regionFull) {
+      const rl = regionFull.toLowerCase();
+      hit = results.find(r =>
+        (r.admin1 && r.admin1.toLowerCase() === rl) ||
+        (r.country && r.country.toLowerCase() === rl) ||
+        (r.country_code && r.country_code.toUpperCase() === regionUpper)
+      );
+    }
+    if (!hit) hit = results[0];
+    if (hit) {
+      if (hit.latitude != null) document.getElementById("cfgLat").value = Number(hit.latitude).toFixed(4);
+      if (hit.longitude != null) document.getElementById("cfgLon").value = Number(hit.longitude).toFixed(4);
+      if (!tzManualOverride && hit.timezone) {
+        document.getElementById("cfgTz").value = hit.timezone;
+      }
+      lastResolvedCity = key;
+      if (!silent && hit.timezone) {
+        document.getElementById("setupMsg").textContent = `🕒 Time zone & coordinates linked to ${hit.name}${hit.admin1 ? ", " + hit.admin1 : ""} (${hit.timezone})`;
+      }
+      return;
+    }
+  } catch {}
+
+  // Offline fallback: match against built-in AIRPORTS table
+  if (seq !== cityLookupSeq) return;
+  const apMatch = window.AIRPORTS && Object.values(window.AIRPORTS).find(a => a.city && a.city.toLowerCase() === key);
+  if (apMatch) {
+    document.getElementById("cfgLat").value = apMatch.lat.toFixed(4);
+    document.getElementById("cfgLon").value = apMatch.lon.toFixed(4);
+    if (!tzManualOverride && apMatch.tz) document.getElementById("cfgTz").value = apMatch.tz;
+    lastResolvedCity = key;
+  }
+}
 
 function autofillHomeFromGPS() {
   if (!navigator.geolocation) return;
@@ -1098,7 +1206,11 @@ function autofillHomeFromGPS() {
       const g = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=en`).then(r => r.json());
       const c = (g.locality || g.city || "").trim();
       const sub = (g.principalSubdivisionCode || "").trim();
-      if (c) document.getElementById("cfgCity").value = (sub.startsWith("US-") && sub.length === 5) ? `${c}, ${sub.slice(3)}` : c;
+      if (c) {
+        const cityStr = (sub.startsWith("US-") && sub.length === 5) ? `${c}, ${sub.slice(3)}` : c;
+        document.getElementById("cfgCity").value = cityStr;
+        lastResolvedCity = cityStr.toLowerCase();
+      }
     } catch {}
     document.getElementById("setupMsg").textContent = "Location filled in!";
   }, () => { document.getElementById("setupMsg").textContent = "Could not read GPS — enter manually."; });
@@ -1107,6 +1219,8 @@ function autofillHomeFromGPS() {
 async function saveSetup() {
   const icalUrl = document.getElementById("cfgIcal").value.trim();
   if (!icalUrl) { document.getElementById("setupMsg").textContent = "Please paste your iCloud calendar URL."; return; }
+  const curCity = document.getElementById("cfgCity").value.trim().toLowerCase();
+  if (curCity && curCity !== lastResolvedCity) await syncHomeCityLocation(true);
   cfg = {
     icalUrl,
     homeCity: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
@@ -1123,9 +1237,11 @@ async function saveSetup() {
   load(true);
 }
 
-function copyShareLink() {
+async function copyShareLink() {
   const icalUrl = document.getElementById("cfgIcal").value.trim();
   if (!icalUrl) { document.getElementById("setupMsg").textContent = "Paste your iCloud calendar URL first!"; return; }
+  const curCity = document.getElementById("cfgCity").value.trim().toLowerCase();
+  if (curCity && curCity !== lastResolvedCity) await syncHomeCityLocation(true);
   const payload = {
     u: icalUrl,
     c: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",

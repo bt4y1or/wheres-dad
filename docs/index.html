@@ -427,11 +427,11 @@
     <div class="field-row">
       <div class="field">
         <label>Home City</label>
-        <input id="cfgCity" type="text" placeholder="Atlanta, GA"/>
+        <input id="cfgCity" type="text" placeholder="Atlanta, GA" oninput="onHomeCityInput()" onchange="syncHomeCityLocation()"/>
       </div>
       <div class="field">
         <label>Home Base Airport (IATA)</label>
-        <input id="cfgIata" type="text" maxlength="4" placeholder="ATL"/>
+        <input id="cfgIata" type="text" maxlength="4" placeholder="ATL" onchange="onHomeIataChange()"/>
       </div>
     </div>
     <div class="field-row">
@@ -445,8 +445,8 @@
       </div>
     </div>
     <div class="field">
-      <label>Home Time Zone (IANA)</label>
-      <input id="cfgTz" type="text" placeholder="America/New_York"/>
+      <label>Home Time Zone (IANA) <span style="font-weight:600;color:#64748b;">(auto-linked to Home City)</span></label>
+      <input id="cfgTz" type="text" placeholder="America/New_York" oninput="tzManualOverride=true"/>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
       <button class="setup-btn soft" type="button" onclick="autofillHomeFromGPS()">📍 Use My Location</button>
@@ -457,6 +457,6 @@
   </div>
 </div>
 
-<script src="./app.js?v=5"></script>
+<script src="./app.js?v=6"></script>
 </body>
 </html>
