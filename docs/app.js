@@ -399,7 +399,7 @@ function computePassport(events, nowSec) {
   const COUNTRY_LABELS = { PR: "Puerto Rico", VI: "U.S. Virgin Islands", UK: "United Kingdom" };
   const countryMap = {};
   const intlDetail = citiesDetail
-    .filter(c => !(c.state && window.US_STATES && window.US_STATES[c.state]))
+    .filter(c => !(c.state && window.US_STATES && window.US_STATES[c.state]) && c.city !== c.iata)
     .map(c => {
       const parts = c.city.split(",");
       const rawCountry = (parts.length > 1 ? parts[parts.length - 1] : parts[0]).trim();
