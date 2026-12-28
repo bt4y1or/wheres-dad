@@ -403,7 +403,10 @@
   <div id="viewCities" class="hidden">
     <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
       <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's My Pilot?</button>
-      <button class="pill-btn" onclick="setView('states')">🇺🇸 States Visited</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="pill-btn" onclick="setView('states')">🇺🇸 States</button>
+        <button class="pill-btn" onclick="setView('intl')">🌎 International</button>
+      </div>
     </div>
     <div class="card" style="text-align:center;">
       <h2 style="color:#0c4a6e;margin-bottom:4px;">🏙️ Cities Visited</h2>
@@ -416,7 +419,10 @@
   <div id="viewStates" class="hidden">
     <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
       <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's My Pilot?</button>
-      <button class="pill-btn" onclick="setView('cities')">🏙️ Cities Visited</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="pill-btn" onclick="setView('cities')">🏙️ Cities</button>
+        <button class="pill-btn" onclick="setView('intl')">🌎 International</button>
+      </div>
     </div>
     <div class="card" style="text-align:center;border-color:#86efac;">
       <h2 style="color:#15803d;margin-bottom:4px;">🇺🇸 States Visited</h2>
@@ -432,9 +438,9 @@
   <div id="viewIntl" class="hidden">
     <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
       <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's My Pilot?</button>
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="pill-btn" onclick="setView('cities')">🏙️ Cities</button>
         <button class="pill-btn" onclick="setView('states')">🇺🇸 States</button>
-        <button class="pill-btn" onclick="setView('kids')">✕ Close</button>
       </div>
     </div>
     <div class="card" style="text-align:center;border-color:#7dd3fc;">
