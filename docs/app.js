@@ -1248,7 +1248,7 @@ function refreshDeviceWeather(force) {
 function schedulePoll() {
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   if (document.hidden) return;
-  pollTimer = setTimeout(() => { load(false); refreshDeviceWeather(false); }, isFlying ? 15000 : 60000);
+  pollTimer = setTimeout(() => { load(false); refreshDeviceWeather(false); }, isFlying ? 5000 : 60000);
 }
 
 // Setup & Shareable Family Link (#cfg=...)
