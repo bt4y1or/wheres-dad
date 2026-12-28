@@ -432,6 +432,63 @@ async function computeFamilyId(url) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
 
+// Client-side AES-256-GCM E2E encryption for family notes (key stays in #cfg= fragment & localStorage, never sent to server)
+function bytesToB64u(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64uToBytes(str) {
+  const pad = str.length % 4 ? "=".repeat(4 - (str.length % 4)) : "";
+  const bin = atob(str.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function generateNoteKey() {
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  return bytesToB64u(raw);
+}
+function ensureNoteKey() {
+  if (!cfg.noteKey) {
+    cfg.noteKey = generateNoteKey();
+    if (cfg.icalUrl) localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+  }
+  return cfg.noteKey;
+}
+async function importNoteKey(keyB64) {
+  const raw = b64uToBytes(keyB64);
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+async function encryptNoteText(plain) {
+  const trimmed = (plain || "").trim();
+  if (!trimmed) return "";
+  const key = await importNoteKey(ensureNoteKey());
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(trimmed));
+  return `enc:v1:${bytesToB64u(iv)}.${bytesToB64u(new Uint8Array(ct))}`;
+}
+async function decryptNoteText(stored) {
+  if (!stored) return "";
+  if (!stored.startsWith("enc:v1:")) return stored; // backward-compatible with legacy plaintext notes
+  if (!cfg.noteKey) return "🔒 Open the latest Family Link to read this encrypted message.";
+  try {
+    const parts = stored.slice(7).split(".");
+    if (parts.length !== 2) return "🔒 Unable to decrypt message.";
+    const key = await importNoteKey(cfg.noteKey);
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64uToBytes(parts[0]) }, key, b64uToBytes(parts[1]));
+    return new TextDecoder().decode(pt);
+  } catch {
+    return "🔒 Open the latest Family Link to read this encrypted message.";
+  }
+}
+async function decryptNoteObj(note) {
+  if (!note || !note.text) return null;
+  const plain = await decryptNoteText(note.text);
+  return { ...note, text: plain, encrypted: note.text.startsWith("enc:v1:") };
+}
+
 async function load(force = false) {
   if (!cfg.icalUrl) { openSetup(); return; }
   if (force) refreshDeviceWeather(true);
@@ -596,6 +653,11 @@ async function load(force = false) {
       end_str: fmtInTz(ev.end_utc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric" }),
     }));
 
+    const [decDadNote, decKidNote] = await Promise.all([
+      decryptNoteObj(kvState ? kvState.dad_note : null),
+      decryptNoteObj(kvState ? kvState.kid_note : null),
+    ]);
+
     lastData = {
       status_mode: statusMode, headline, subline, home_eta: homeEta, sleeps_until_home: sleeps,
       current_iata: currentIata, current_city: currentCity, current_lat: currentLat, current_lon: currentLon,
@@ -603,7 +665,8 @@ async function load(force = false) {
       active_leg: activeLeg, next_leg: nextLeg, current_layover: currentLayover, live_adsb: liveAdsb,
       flight_progress: flightProgress,
       weather_home: wHome, weather_dad: statusMode === "home" ? wHome : (wDad || wHome),
-      dad_note: kvState ? kvState.dad_note : null,
+      dad_note: decDadNote,
+      kid_note: decKidNote,
       waves: kvState && kvState.waves ? kvState.waves : { count: waves, last_wave_at: null },
       map_trip: mapTrip, city_facts: cityFacts,
       passport: computePassport(events, nowSec), upcoming,
@@ -634,16 +697,69 @@ function renderAll(d, force) {
   waves = serverWaves + pendingWaves;
   renderWaveCount();
 
-  // Dad Note
+  // Pilot Note (Kids View + Parent Ack Status)
   const noteEl = document.getElementById("dadNoteBubble");
+  const parentPilotAck = document.getElementById("parentPilotNoteAck");
   if (d.dad_note && d.dad_note.text) {
     noteEl.style.display = "block";
     document.getElementById("dadNoteText").textContent = d.dad_note.text;
     document.getElementById("dadNoteTs").textContent = d.dad_note.updated_at ? `Posted ${d.dad_note.updated_at}` : "";
+    const kidRogerBtn = document.getElementById("btnKidRoger");
+    const kidAckLbl = document.getElementById("dadNoteAckStatus");
+    if (d.dad_note.acked_at) {
+      kidRogerBtn.textContent = "✅ Roger Sent!";
+      kidRogerBtn.classList.add("acked");
+      kidAckLbl.textContent = `Acknowledged ${d.dad_note.acked_at}`;
+      parentPilotAck.textContent = `✅ Kids replied "Roger!" (${d.dad_note.acked_at})`;
+      parentPilotAck.className = "p-ack ok";
+    } else {
+      kidRogerBtn.textContent = "📻 Roger!";
+      kidRogerBtn.classList.remove("acked");
+      kidAckLbl.textContent = "Tap Roger to let your pilot know you saw this!";
+      parentPilotAck.textContent = `⏳ Posted ${d.dad_note.updated_at || ""} • Waiting for "Roger!"`;
+      parentPilotAck.className = "p-ack";
+    }
     const inp = document.getElementById("dadNoteInput");
-    if (document.activeElement !== inp) inp.value = d.dad_note.text;
+    if (document.activeElement !== inp && !d.dad_note.text.startsWith("🔒")) inp.value = d.dad_note.text;
   } else {
     noteEl.style.display = "none";
+    parentPilotAck.textContent = "";
+    parentPilotAck.className = "p-ack";
+  }
+
+  // Kids Message (Kids View Status + Parent View Display & Roger)
+  const kidStatusEl = document.getElementById("kidNoteStatus");
+  const pKidText = document.getElementById("parentKidNoteText");
+  const pKidTs = document.getElementById("parentKidNoteTs");
+  const pKidRogerRow = document.getElementById("parentKidRogerRow");
+  const pKidRogerBtn = document.getElementById("btnParentRoger");
+  const pKidAck = document.getElementById("parentKidNoteAck");
+  if (d.kid_note && d.kid_note.text) {
+    const kInp = document.getElementById("kidNoteInput");
+    if (document.activeElement !== kInp && !d.kid_note.text.startsWith("🔒")) kInp.value = d.kid_note.text;
+    pKidText.textContent = d.kid_note.text;
+    pKidTs.textContent = d.kid_note.updated_at ? `Sent ${d.kid_note.updated_at}` : "";
+    pKidRogerRow.classList.remove("hidden");
+    if (d.kid_note.acked_at) {
+      kidStatusEl.textContent = `✅ Your pilot replied "Roger!" (${d.kid_note.acked_at})`;
+      kidStatusEl.style.color = "#15803d";
+      pKidRogerBtn.textContent = "✅ Roger Sent!";
+      pKidRogerBtn.classList.add("acked");
+      pKidAck.textContent = `Acknowledged ${d.kid_note.acked_at}`;
+      pKidAck.className = "p-ack ok";
+    } else {
+      kidStatusEl.textContent = `📨 Sent ${d.kid_note.updated_at || ""} • Waiting for Roger...`;
+      kidStatusEl.style.color = "#0369a1";
+      pKidRogerBtn.textContent = "📻 Roger!";
+      pKidRogerBtn.classList.remove("acked");
+      pKidAck.textContent = "Tap Roger to let the kids know you saw this!";
+      pKidAck.className = "p-ack";
+    }
+  } else {
+    kidStatusEl.textContent = "";
+    pKidText.textContent = "No message from the kids yet.";
+    pKidTs.textContent = "";
+    pKidRogerRow.classList.add("hidden");
   }
 
   // Kids Hero
@@ -1016,11 +1132,30 @@ function waveToDad(ev) {
 
 async function saveNote() {
   if (!familyId) return;
-  const text = document.getElementById("dadNoteInput").value.trim();
+  const plain = document.getElementById("dadNoteInput").value.trim();
+  const text = plain ? await encryptNoteText(plain) : "";
   const r = await fetch(`${WORKER_URL}/note?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, tz: cfg.homeTz }) });
-  if (r.ok) { document.getElementById("noteSavedMsg").textContent = text ? "Saved!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("noteSavedMsg").textContent = "", 2500); }
+  if (r.ok) { document.getElementById("noteSavedMsg").textContent = plain ? "Saved 🔒!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("noteSavedMsg").textContent = "", 2500); }
 }
 async function clearNote() { document.getElementById("dadNoteInput").value = ""; await saveNote(); }
+async function ackPilotNote() {
+  if (!familyId) return;
+  const r = await fetch(`${WORKER_URL}/note/ack?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tz: cfg.homeTz }) });
+  if (r.ok) load(false);
+}
+async function saveKidNote() {
+  if (!familyId) return;
+  const plain = document.getElementById("kidNoteInput").value.trim();
+  const text = plain ? await encryptNoteText(plain) : "";
+  const r = await fetch(`${WORKER_URL}/kid-note?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, tz: cfg.homeTz }) });
+  if (r.ok) { document.getElementById("kidNoteSavedMsg").textContent = plain ? "Sent 🔒!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("kidNoteSavedMsg").textContent = "", 2500); }
+}
+async function clearKidNote() { document.getElementById("kidNoteInput").value = ""; await saveKidNote(); }
+async function ackKidNote() {
+  if (!familyId) return;
+  const r = await fetch(`${WORKER_URL}/kid-note/ack?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tz: cfg.homeTz }) });
+  if (r.ok) load(false);
+}
 async function resetWaves() {
   if (!familyId) return;
   const r = await fetch(`${WORKER_URL}/wave/reset?fid=${familyId}`, { method: "POST" });
@@ -1229,6 +1364,7 @@ async function saveSetup() {
     homeLat: pendingLat || 33.6407,
     homeLon: pendingLon || -84.4277,
     homeTz: document.getElementById("cfgTz").value.trim() || "America/New_York",
+    noteKey: cfg.noteKey || generateNoteKey(),
   };
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
   familyId = await computeFamilyId(cfg.icalUrl);
@@ -1240,6 +1376,7 @@ async function saveSetup() {
 
 async function copyShareLink(fromTopbar = false) {
   let payload;
+  const noteKey = ensureNoteKey();
   if (fromTopbar) {
     if (!cfg.icalUrl) {
       openSetup();
@@ -1253,6 +1390,7 @@ async function copyShareLink(fromTopbar = false) {
       la: cfg.homeLat || 33.6407,
       lo: cfg.homeLon || -84.4277,
       tz: cfg.homeTz || "America/New_York",
+      k: noteKey,
     };
   } else {
     const icalUrl = document.getElementById("cfgIcal").value.trim();
@@ -1266,6 +1404,7 @@ async function copyShareLink(fromTopbar = false) {
       la: pendingLat || 33.6407,
       lo: pendingLon || -84.4277,
       tz: document.getElementById("cfgTz").value.trim() || "America/New_York",
+      k: noteKey,
     };
   }
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1294,7 +1433,7 @@ async function copyShareLink(fromTopbar = false) {
       const b64 = hashMatch[1].replace(/-/g, "+").replace(/_/g, "/");
       const obj = JSON.parse(decodeURIComponent(escape(atob(b64))));
       if (obj.u) {
-        cfg = { icalUrl: obj.u, homeCity: obj.c || "Atlanta, GA", homeIata: obj.i || "ATL", homeLat: obj.la || 33.6407, homeLon: obj.lo || -84.4277, homeTz: obj.tz || "America/New_York" };
+        cfg = { icalUrl: obj.u, homeCity: obj.c || "Atlanta, GA", homeIata: obj.i || "ATL", homeLat: obj.la || 33.6407, homeLon: obj.lo || -84.4277, homeTz: obj.tz || "America/New_York", noteKey: obj.k || generateNoteKey() };
         localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
         history.replaceState(null, "", location.pathname);
       }
@@ -1302,7 +1441,10 @@ async function copyShareLink(fromTopbar = false) {
   } else {
     try {
       const saved = JSON.parse(localStorage.getItem(CFG_KEY) || "null");
-      if (saved && saved.icalUrl) cfg = saved;
+      if (saved && saved.icalUrl) {
+        cfg = saved;
+        if (!cfg.noteKey) { cfg.noteKey = generateNoteKey(); localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); }
+      }
     } catch {}
   }
   if (cfg.icalUrl) {

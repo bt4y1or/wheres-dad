@@ -50,6 +50,34 @@
   .dad-note-lbl { font-size: 0.78rem; font-weight: 900; color: #854d0e; text-transform: uppercase; letter-spacing: 0.04em; }
   .dad-note-txt { font-size: 1.08rem; font-weight: 800; color: #422006; margin-top: 4px; }
   .dad-note-ts { font-size: 0.74rem; font-weight: 700; color: #a16207; margin-top: 4px; }
+  .roger-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .roger-btn {
+    background: #16a34a; color: #fff; border: none; border-radius: 999px;
+    padding: 8px 16px; font-weight: 900; font-size: 0.88rem; cursor: pointer;
+    box-shadow: 0 4px 12px rgba(22,163,74,0.28); transition: transform 0.12s, background 0.15s;
+  }
+  .roger-btn:active { transform: scale(0.95); }
+  .roger-btn.acked { background: #15803d; opacity: 0.88; }
+  .roger-ack { font-size: 0.8rem; font-weight: 800; color: #166534; }
+  .kid-msg-card {
+    background: #f0f9ff; border: 4px solid #38bdf8; border-radius: 24px;
+    padding: 14px 18px; margin-bottom: 14px;
+    box-shadow: 0 8px 20px rgba(14,165,233,0.16);
+  }
+  .kid-msg-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .kid-msg-row input {
+    flex: 1; min-width: 170px; background: #fff; color: #0f172a;
+    border: 2px solid #7dd3fc; border-radius: 14px; padding: 9px 12px; font-size: 0.92rem; font-weight: 700;
+  }
+  .kid-msg-row button {
+    background: #0284c7; color: #fff; border: none; border-radius: 14px;
+    padding: 9px 15px; font-weight: 900; font-size: 0.88rem; cursor: pointer;
+  }
+  .kid-msg-row button.ghost { background: #e0f2fe; color: #0369a1; }
+  .kid-msg-status { font-size: 0.8rem; font-weight: 800; color: #0369a1; margin-top: 8px; }
+  .p-ack { font-size: 0.82rem; font-weight: 700; margin-top: 8px; color: #94a3b8; }
+  .p-ack.ok { color: #4ade80; }
+  .p-kid-msg { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 12px; margin-top: 10px; }
 
   .card {
     background: #fff; border-radius: 26px; padding: 20px; margin-bottom: 14px;
@@ -223,6 +251,10 @@
       <div class="dad-note-lbl">💬 Note from Your Pilot</div>
       <div id="dadNoteText" class="dad-note-txt"></div>
       <div id="dadNoteTs" class="dad-note-ts"></div>
+      <div class="roger-row">
+        <button id="btnKidRoger" class="roger-btn" onclick="ackPilotNote()">📻 Roger!</button>
+        <span id="dadNoteAckStatus" class="roger-ack"></span>
+      </div>
     </div>
 
     <div class="card hero-kids">
@@ -249,6 +281,16 @@
         <button class="wave-btn" onclick="waveToDad(event)">👋 Wave to My Pilot!</button>
         <span id="waveCount" style="font-weight:800;color:#be185d;font-size:0.88rem;"></span>
       </div>
+    </div>
+
+    <div class="kid-msg-card">
+      <div style="font-size:0.82rem;font-weight:900;color:#0369a1;text-transform:uppercase;letter-spacing:0.04em;">📻 Send a Message to Your Pilot <span id="kidNoteSavedMsg" style="color:#16a34a;margin-left:6px;text-transform:none;"></span></div>
+      <div class="kid-msg-row">
+        <input id="kidNoteInput" type="text" maxlength="200" placeholder="e.g., Miss you! Have a safe flight!"/>
+        <button onclick="saveKidNote()">Send ✈️</button>
+        <button class="ghost" onclick="clearKidNote()">Clear</button>
+      </div>
+      <div id="kidNoteStatus" class="kid-msg-status"></div>
     </div>
 
     <div id="weatherGrid" class="weather-grid hidden">
@@ -308,12 +350,26 @@
     </div>
 
     <div class="p-card">
-      <div style="font-weight:700;font-size:0.95rem;">💬 Leave a Note for the Kids <span id="noteSavedMsg" style="color:#4ade80;font-size:0.82rem;margin-left:8px;"></span></div>
+      <div style="font-weight:700;font-size:0.95rem;">💬 Leave a Note for the Kids <span style="font-size:0.75rem;color:#94a3b8;font-weight:600;margin-left:6px;">🔒 E2E encrypted</span> <span id="noteSavedMsg" style="color:#4ade80;font-size:0.82rem;margin-left:8px;"></span></div>
       <div class="note-row">
         <input id="dadNoteInput" type="text" maxlength="200" placeholder="e.g., Love you guys! Saw snow in Dayton today!"/>
         <button onclick="saveNote()">Post to Kids View</button>
         <button class="ghost" onclick="clearNote()">Clear</button>
       </div>
+      <div id="parentPilotNoteAck" class="p-ack"></div>
+
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(148,163,184,0.2);">
+        <div style="font-weight:700;font-size:0.95rem;">📻 Message from the Kids</div>
+        <div id="parentKidNoteBox" class="p-kid-msg">
+          <div id="parentKidNoteText" style="font-size:0.96rem;font-weight:700;color:#f8fafc;">No message from the kids yet.</div>
+          <div id="parentKidNoteTs" style="font-size:0.78rem;color:#94a3b8;margin-top:4px;"></div>
+          <div id="parentKidRogerRow" class="roger-row hidden" style="margin-top:10px;">
+            <button id="btnParentRoger" class="roger-btn" onclick="ackKidNote()">📻 Roger!</button>
+            <span id="parentKidNoteAck" class="p-ack" style="margin-top:0;"></span>
+          </div>
+        </div>
+      </div>
+
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.2);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div style="font-size:0.92rem;">
           <span style="font-weight:700;">👋 Waves from the Kids:</span>
@@ -448,6 +504,6 @@
   </div>
 </div>
 
-<script src="./app.js?v=9"></script>
+<script src="./app.js?v=10"></script>
 </body>
 </html>
