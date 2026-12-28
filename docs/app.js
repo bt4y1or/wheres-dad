@@ -785,7 +785,6 @@ function renderPassport(d) {
     document.getElementById("pMoon").textContent = p.total_miles > 0
       ? `🌍 That's ${p.earth_laps}x around the Earth — and ${p.moon_pct}% of the way to the Moon! 🚀`
       : `✈️ No flights logged yet for ${yr} — stay tuned!`;
-    document.getElementById("pStamps").innerHTML = p.states.map(st => `<span class="stamp" onclick="setView('states')">⭐ ${st}</span>`).join("");
 
     // Cities & States subviews
     const scopeLbl = passportScope === "year" ? ` in ${yr}` : "";
