@@ -1,5 +1,7 @@
 const WORKER_URL = "https://wheres-dad-api.bt4y1or.workers.dev";
+const VERCEL_ADSB_URL = "https://wheres-my-pilot-rho.vercel.app/api/adsb";
 const CFG_KEY = "wheres_dad_cfg_v1";
+let cfAdsbCooldownUntil = 0;
 
 let activeFacts = (window.GENERAL_PILOT_FACTS || []).slice();
 let activeAircraftFamily = null;
@@ -341,23 +343,48 @@ async function fetchWeather(lat, lon) {
   } catch { return null; }
 }
 
+function parseAdsbAc(d, callsign) {
+  const ac = (d && d.ac || [])[0];
+  if (!ac || ac.lat == null) return null;
+  const onGround = ac.alt_baro === "ground" || ac.alt_baro === 0 || (ac.alt_baro == null && (ac.gs || 0) < 50);
+  const hdg = ac.track ?? ac.true_heading ?? ac.mag_heading ?? ac.nav_heading ?? null;
+  return {
+    callsign: (ac.flight || callsign).trim(),
+    lat: ac.lat, lon: ac.lon,
+    alt_ft: onGround ? 0 : ac.alt_baro,
+    on_ground: onGround,
+    gs_kt: ac.gs, track: hdg, reg: ac.r || ""
+  };
+}
+
+async function fetchAdsbFrom(url, callsign) {
+  const r = await fetch(`${url}?callsign=${encodeURIComponent(callsign)}`);
+  if (!r.ok) return { ok: false, status: r.status, data: null };
+  const data = await r.json();
+  return { ok: true, status: r.status, data };
+}
+
 async function fetchAdsb(callsign) {
+  const tryVercel = async () => {
+    try {
+      const v = await fetchAdsbFrom(VERCEL_ADSB_URL, callsign);
+      return v.ok ? parseAdsbAc(v.data, callsign) : null;
+    } catch { return null; }
+  };
+  if (Date.now() < cfAdsbCooldownUntil) return tryVercel();
   try {
-    const r = await fetch(`${WORKER_URL}/adsb?callsign=${encodeURIComponent(callsign)}`);
-    if (!r.ok) return null;
-    const d = await r.json();
-    const ac = (d.ac || [])[0];
-    if (!ac || ac.lat == null) return null;
-    const onGround = ac.alt_baro === "ground" || ac.alt_baro === 0 || (ac.alt_baro == null && (ac.gs || 0) < 50);
-    const hdg = ac.track ?? ac.true_heading ?? ac.mag_heading ?? ac.nav_heading ?? null;
-    return {
-      callsign: (ac.flight || callsign).trim(),
-      lat: ac.lat, lon: ac.lon,
-      alt_ft: onGround ? 0 : ac.alt_baro,
-      on_ground: onGround,
-      gs_kt: ac.gs, track: hdg, reg: ac.r || ""
-    };
-  } catch { return null; }
+    const cf = await fetchAdsbFrom(`${WORKER_URL}/adsb`, callsign);
+    if (!cf.ok) {
+      if (cf.status === 429) cfAdsbCooldownUntil = Date.now() + 10 * 60 * 1000;
+      return tryVercel();
+    }
+    const parsed = parseAdsbAc(cf.data, callsign);
+    if (parsed) return parsed;
+    if (cf.data && cf.data.upstream_limited) return tryVercel();
+    return null;
+  } catch {
+    return tryVercel();
+  }
 }
 
 function computePassport(events, nowSec) {
