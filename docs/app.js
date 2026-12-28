@@ -685,6 +685,21 @@ async function load(force = false) {
   }
 }
 
+const DC_FLAG_SVG = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 80">' +
+  '<rect width="160" height="80" fill="#ffffff"/>' +
+  '<rect y="36" width="160" height="16" fill="#E81B39"/>' +
+  '<rect y="60" width="160" height="16" fill="#E81B39"/>' +
+  '<g fill="#E81B39">' +
+  '<polygon points="36,6 38.9,14.9 48.3,14.9 40.7,20.4 43.6,29.3 36,23.8 28.4,29.3 31.3,20.4 23.7,14.9 33.1,14.9"/>' +
+  '<polygon points="80,6 82.9,14.9 92.3,14.9 84.7,20.4 87.6,29.3 80,23.8 72.4,29.3 75.3,20.4 67.7,14.9 77.1,14.9"/>' +
+  '<polygon points="124,6 126.9,14.9 136.3,14.9 128.7,20.4 131.6,29.3 124,23.8 116.4,29.3 119.3,20.4 111.7,14.9 121.1,14.9"/>' +
+  '</g></svg>'
+);
+function stateFlagUrl(code) {
+  return code === "DC" ? DC_FLAG_SVG : `https://flagcdn.com/w160/us-${code.toLowerCase()}.png`;
+}
+
 function renderAll(d, force) {
   // Sky theme
   document.body.classList.remove("sky-day", "sky-sunset", "sky-night");
@@ -876,7 +891,7 @@ function renderAll(d, force) {
     document.getElementById("statesProgFill").style.width = `${Math.min(100, Math.round((usCount / 50) * 100))}%`;
     document.getElementById("statesGrid").innerHTML = p.states_detail.map(s => `
       <button type="button" class="state-card" onclick="openStateModal('${s.code}')">
-        <div class="flag-wrap"><img src="https://flagcdn.com/w160/us-${s.code.toLowerCase()}.png" alt="${s.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='<b>${s.code}</b>'"></div>
+        <div class="flag-wrap"><img src="${stateFlagUrl(s.code)}" alt="${s.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='<b>${s.code}</b>'"></div>
         <div class="state-name">${s.name}</div>
         <div class="state-sub">${s.cities_count} ${s.cities_count === 1 ? "city" : "cities"} ▸</div>
       </button>`).join("");
@@ -1047,7 +1062,7 @@ function openStateModal(code) {
   if (!lastData || !lastData.passport) return;
   const st = lastData.passport.states_detail.find(s => s.code === code);
   if (!st) return;
-  document.getElementById("mFlag").innerHTML = `<img src="https://flagcdn.com/w160/us-${st.code.toLowerCase()}.png" alt="${st.name} flag">`;
+  document.getElementById("mFlag").innerHTML = `<img src="${stateFlagUrl(st.code)}" alt="${st.name} flag">`;
   document.getElementById("mTitle").textContent = st.name;
   document.getElementById("mSub").textContent = `${st.cities_count} ${st.cities_count === 1 ? "city" : "cities"} visited • ${st.visits} flight visits`;
   const cities = lastData.passport.cities_detail.filter(c => c.state === code);
