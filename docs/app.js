@@ -322,15 +322,17 @@ async function fetchWeather(lat, lon) {
 
 async function fetchAdsb(callsign) {
   try {
-    const r = await fetch(`https://api.adsb.lol/v2/callsign/${encodeURIComponent(callsign)}`);
+    const r = await fetch(`${WORKER_URL}/adsb?callsign=${encodeURIComponent(callsign)}`);
     if (!r.ok) return null;
     const d = await r.json();
     const ac = (d.ac || [])[0];
     if (!ac || ac.lat == null) return null;
+    const onGround = ac.alt_baro === "ground" || ac.alt_baro === 0 || (ac.alt_baro == null && (ac.gs || 0) < 50);
     return {
       callsign: (ac.flight || callsign).trim(),
       lat: ac.lat, lon: ac.lon,
-      alt_ft: ac.alt_baro === "ground" ? 0 : ac.alt_baro,
+      alt_ft: onGround ? 0 : ac.alt_baro,
+      on_ground: onGround,
       gs_kt: ac.gs, track: ac.track || 0, reg: ac.r || ""
     };
   } catch { return null; }
@@ -443,15 +445,30 @@ async function load(force = false) {
 
       for (let i = 0; i < legs.length; i++) {
         const leg = legs[i];
-        if (leg.dep_utc - 600 <= nowSec && nowSec <= leg.arr_utc + 900) {
+        if (leg.dep_utc - 900 <= nowSec && nowSec <= leg.arr_utc + 5400) {
           const adsb = await fetchAdsb(leg.callsign);
           if (adsb || (leg.dep_utc <= nowSec && nowSec <= leg.arr_utc)) {
             statusMode = "inflight"; activeLeg = leg; liveAdsb = adsb;
             nextLeg = legs[i + 1] || null;
-            const dInfo = airportInfo(leg.dest);
+            const oInfo = airportInfo(leg.origin), dInfo = airportInfo(leg.dest);
             currentIata = leg.dest; currentCity = dInfo.city; currentLat = dInfo.lat; currentLon = dInfo.lon; dadTz = dInfo.tz;
-            headline = `In Flight: ${leg.flight} (${leg.origin} → ${leg.dest})`;
-            subline = `Flying to ${leg.dest_city} • Lands ${leg.arr_time_home}`;
+            if (adsb && adsb.on_ground) {
+              const distO = haversineMiles(adsb.lat, adsb.lon, oInfo.lat, oInfo.lon);
+              const distD = haversineMiles(adsb.lat, adsb.lon, dInfo.lat, dInfo.lon);
+              if (distO <= distD) {
+                headline = `Taxiing at ${leg.origin}: ${leg.flight} → ${leg.dest}`;
+                subline = `On the ground in ${oInfo.city} • Waiting for takeoff`;
+              } else {
+                headline = `Landed at ${leg.dest}: ${leg.flight}`;
+                subline = `Taxiing to the gate in ${dInfo.city}`;
+              }
+            } else if (adsb) {
+              headline = `In Flight: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+              subline = `Live radar • Flying to ${leg.dest_city}`;
+            } else {
+              headline = `Scheduled: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+              subline = `Waiting for takeoff / live radar signal • Scheduled ${leg.dep_time_home} – ${leg.arr_time_home}`;
+            }
             break;
           }
         }
@@ -507,17 +524,23 @@ async function load(force = false) {
       dadSleeping = (secsToRpt >= 3600 && secsToRpt <= 36000);
     }
 
-    // 4. Flight progress
+    // 4. Flight progress (strictly live ADS-B driven — never fake progress from schedule during ground delays)
     let flightProgress = null;
-    if (statusMode === "inflight" && activeLeg) {
+    if (statusMode === "inflight" && activeLeg && liveAdsb) {
       const o = airportInfo(activeLeg.origin), d = airportInfo(activeLeg.dest);
-      let pct = Math.max(0, Math.min(100, Math.round(((nowSec - activeLeg.dep_utc) / Math.max(1, activeLeg.arr_utc - activeLeg.dep_utc)) * 100)));
-      if (liveAdsb) {
-        const tot = haversineMiles(o.lat, o.lon, d.lat, d.lon);
-        const rem = haversineMiles(liveAdsb.lat, liveAdsb.lon, d.lat, d.lon);
-        if (tot > 10) pct = Math.max(2, Math.min(98, Math.round(((tot - rem) / tot) * 100)));
+      const tot = haversineMiles(o.lat, o.lon, d.lat, d.lon);
+      const distO = haversineMiles(liveAdsb.lat, liveAdsb.lon, o.lat, o.lon);
+      const rem = haversineMiles(liveAdsb.lat, liveAdsb.lon, d.lat, d.lon);
+      if (liveAdsb.on_ground && distO <= rem) {
+        flightProgress = { phase: "taxi_out", pct: 0, mins_left: null, origin: activeLeg.origin, dest: activeLeg.dest };
+      } else if (liveAdsb.on_ground && rem < distO) {
+        flightProgress = { phase: "taxi_in", pct: 100, mins_left: 0, origin: activeLeg.origin, dest: activeLeg.dest };
+      } else {
+        const pct = tot > 10 ? Math.max(1, Math.min(99, Math.round(((tot - rem) / tot) * 100))) : 50;
+        const mph = liveAdsb.gs_kt && liveAdsb.gs_kt >= 80 ? liveAdsb.gs_kt * 1.15078 : null;
+        const minsLeft = mph ? Math.max(1, Math.round((rem / mph) * 60)) : null;
+        flightProgress = { phase: "airborne", pct, mins_left: minsLeft, origin: activeLeg.origin, dest: activeLeg.dest };
       }
-      flightProgress = { pct, mins_left: Math.max(0, Math.round((activeLeg.arr_utc - nowSec) / 60)), origin: activeLeg.origin, dest: activeLeg.dest };
     }
 
     // 5. Parallel fetch: Weather + KV state (Notes & Waves)
@@ -605,22 +628,44 @@ function renderAll(d, force) {
   const emoji = document.getElementById("bigEmoji"), head = document.getElementById("bigHeadline"), sub = document.getElementById("bigSub");
   const stats = document.getElementById("skyStats"), prog = document.getElementById("progWrap");
   if (d.status_mode === "inflight" && d.active_leg) {
-    emoji.textContent = "✈️☁️";
-    head.textContent = `Dad is flying to ${shortCity(d.active_leg.dest_city)}!`;
-    sub.textContent = `Flight ${d.active_leg.flight} • Landing around ${d.active_leg.arr_time_home}!`;
-    if (d.live_adsb && (d.live_adsb.alt_ft || d.live_adsb.gs_kt)) {
+    const fp = d.flight_progress;
+    if (fp && fp.phase === "taxi_out") {
+      emoji.textContent = "🛫";
+      head.textContent = `Dad is taxiing at ${shortCity(d.active_leg.origin_city)}!`;
+      sub.textContent = `Flight ${d.active_leg.flight} to ${shortCity(d.active_leg.dest_city)} • Waiting for takeoff!`;
+    } else if (fp && fp.phase === "taxi_in") {
+      emoji.textContent = "🛬";
+      head.textContent = `Dad just landed in ${shortCity(d.active_leg.dest_city)}!`;
+      sub.textContent = `Flight ${d.active_leg.flight} • Taxiing to the gate!`;
+    } else if (d.live_adsb) {
+      emoji.textContent = "✈️☁️";
+      head.textContent = `Dad is flying to ${shortCity(d.active_leg.dest_city)}!`;
+      sub.textContent = fp && fp.mins_left ? `Flight ${d.active_leg.flight} • About ${fp.mins_left} min left (live radar)!` : `Flight ${d.active_leg.flight} • Live on radar!`;
+    } else {
+      emoji.textContent = "🛫⏳";
+      head.textContent = `Dad's flight to ${shortCity(d.active_leg.dest_city)} is getting ready!`;
+      sub.textContent = `Flight ${d.active_leg.flight} • Waiting for takeoff / live radar signal…`;
+    }
+    if (d.live_adsb && !d.live_adsb.on_ground && (d.live_adsb.alt_ft || d.live_adsb.gs_kt)) {
       stats.classList.remove("hidden");
       const mph = d.live_adsb.gs_kt ? Math.round(d.live_adsb.gs_kt * 1.15078) : null;
       document.getElementById("statAlt").textContent = d.live_adsb.alt_ft ? `☁️ Height: ${Number(d.live_adsb.alt_ft).toLocaleString()} ft up!` : "☁️ Climbing!";
       document.getElementById("statSpd").textContent = mph ? `💨 Speed: ${mph} mph!` : "💨 Zooming!";
+    } else if (d.live_adsb && d.live_adsb.on_ground) {
+      stats.classList.remove("hidden");
+      const mph = d.live_adsb.gs_kt ? Math.round(d.live_adsb.gs_kt * 1.15078) : 0;
+      document.getElementById("statAlt").textContent = "🛞 On the ground";
+      document.getElementById("statSpd").textContent = mph > 2 ? `🚕 Taxiing: ${mph} mph` : "⏳ Holding for takeoff";
     } else stats.classList.add("hidden");
-    if (d.flight_progress) {
+    if (fp) {
       prog.style.display = "block";
-      document.getElementById("progFrom").textContent = d.flight_progress.origin;
-      document.getElementById("progTo").textContent = d.flight_progress.dest;
-      document.getElementById("progFill").style.width = d.flight_progress.pct + "%";
-      document.getElementById("progPlane").style.left = d.flight_progress.pct + "%";
-      document.getElementById("progMeta").textContent = `${d.flight_progress.pct}% there • about ${d.flight_progress.mins_left} min left!`;
+      document.getElementById("progFrom").textContent = fp.origin;
+      document.getElementById("progTo").textContent = fp.dest;
+      document.getElementById("progFill").style.width = fp.pct + "%";
+      document.getElementById("progPlane").style.left = fp.pct + "%";
+      if (fp.phase === "taxi_out") document.getElementById("progMeta").textContent = `Taxiing at ${fp.origin} • Waiting for takeoff!`;
+      else if (fp.phase === "taxi_in") document.getElementById("progMeta").textContent = `Landed at ${fp.dest} • Taxiing to the gate!`;
+      else document.getElementById("progMeta").textContent = fp.mins_left ? `${fp.pct}% there • about ${fp.mins_left} min left (live radar)!` : `${fp.pct}% there (live radar)!`;
     } else prog.style.display = "none";
   } else {
     stats.classList.add("hidden"); prog.style.display = "none";
@@ -790,7 +835,7 @@ function renderAll(d, force) {
       iconSize: [30, 30], iconAnchor: [15, 15]
     });
     L.marker([d.live_adsb.lat, d.live_adsb.lon], { icon: planeIcon })
-      .bindPopup(`<strong>${d.live_adsb.callsign} (LIVE)</strong><br>Alt: ${d.live_adsb.alt_ft || "?"} ft<br>Speed: ${d.live_adsb.gs_kt || "?"} kts`)
+      .bindPopup(`<strong>${d.live_adsb.callsign} (LIVE)</strong><br>${d.live_adsb.on_ground ? "On ground" : `Alt: ${d.live_adsb.alt_ft != null ? Number(d.live_adsb.alt_ft).toLocaleString() + " ft" : "?"}`}<br>Speed: ${d.live_adsb.gs_kt != null ? Math.round(d.live_adsb.gs_kt) + " kts" : "?"}`)
       .addTo(layerGroup);
     bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
   }
