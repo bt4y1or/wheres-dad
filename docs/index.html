@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>✈️ Where's Dad?</title>
+<title>✈️ Where's My Pilot?</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="./airports.js"></script>
@@ -205,10 +205,10 @@
 
 <div class="wrap">
   <div class="topbar">
-    <div class="brand">✈️ Where's Dad?</div>
+    <div class="brand">✈️ Where's My Pilot?</div>
     <div class="top-actions">
       <button id="btnViewKids" class="pill-btn hidden" onclick="setView('kids')">🧸 Kids View</button>
-      <button id="btnViewParent" class="pill-btn" onclick="setView('parent')">👨‍✈️ Parent View</button>
+      <button id="btnViewParent" class="pill-btn" onclick="setView('parent')">🧑‍✈️ Parent View</button>
       <button id="btnRef" class="pill-btn" onclick="load(true)">🔄 Refresh</button>
       <button class="pill-btn" onclick="openSetup()">⚙️ Setup</button>
       <button id="btnShare" class="pill-btn" onclick="copyShareLink(true)">📋 Copy Family Link</button>
@@ -217,17 +217,17 @@
 
   <!-- KIDS VIEW -->
   <div id="viewKids">
-    <div style="text-align:center;"><span id="dadClockPill" class="clock-pill">☀️ Loading Dad's sky...</span></div>
+    <div style="text-align:center;"><span id="dadClockPill" class="clock-pill">☀️ Loading pilot's sky...</span></div>
 
     <div id="dadNoteBubble" class="dad-note">
-      <div class="dad-note-lbl">💬 Note from Dad</div>
+      <div class="dad-note-lbl">💬 Note from Your Pilot</div>
       <div id="dadNoteText" class="dad-note-txt"></div>
       <div id="dadNoteTs" class="dad-note-ts"></div>
     </div>
 
     <div class="card hero-kids">
       <div id="bigEmoji" class="hero-emoji">✈️</div>
-      <div id="bigHeadline" class="hero-title">Checking where Dad is...</div>
+      <div id="bigHeadline" class="hero-title">Checking where your pilot is...</div>
       <div id="bigSub" class="hero-sub"></div>
       <div id="sleepsPill" class="sleeps-pill hidden"></div>
 
@@ -246,7 +246,7 @@
       </div>
 
       <div class="wave-row">
-        <button class="wave-btn" onclick="waveToDad(event)">👋 Wave to Dad!</button>
+        <button class="wave-btn" onclick="waveToDad(event)">👋 Wave to My Pilot!</button>
         <span id="waveCount" style="font-weight:800;color:#be185d;font-size:0.88rem;"></span>
       </div>
     </div>
@@ -255,7 +255,7 @@
       <div class="w-card">
         <div id="wDadEmoji" class="w-emoji">☀️</div>
         <div>
-          <div id="wDadCity" class="w-city">Where Dad Is</div>
+          <div id="wDadCity" class="w-city">Where My Pilot Is</div>
           <div id="wDadTemp" class="w-temp">--°F</div>
           <div id="wDadDesc" class="w-desc">...</div>
         </div>
@@ -274,12 +274,12 @@
     <div id="mapSlotKids"></div>
 
     <div id="cityFactsCard" class="card hidden">
-      <div class="stops-title">📍 Places on Dad's Trip</div>
+      <div class="stops-title">📍 Places on This Trip</div>
       <div id="cityFactsList"></div>
     </div>
 
     <div id="passportCard" class="card hidden" style="border-color:#86efac;">
-      <div class="stops-title" style="color:#15803d;">🏆 Dad's Explorer Passport</div>
+      <div class="stops-title" style="color:#15803d;">🏆 Pilot's Explorer Passport</div>
       <div class="pass-grid">
         <div class="pass-box"><div id="pMiles" class="pass-num">0</div><div class="pass-lbl">Miles Flown</div></div>
         <div class="pass-box pass-link" onclick="setView('cities')"><div id="pCities" class="pass-num">0</div><div class="pass-lbl">Cities Visited</div><div class="pass-tap">Tap to view ▸</div></div>
@@ -342,11 +342,11 @@
   <!-- CITIES VIEW -->
   <div id="viewCities" class="hidden">
     <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's Dad?</button>
+      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's My Pilot?</button>
       <button class="pill-btn" onclick="setView('states')">🇺🇸 States Visited</button>
     </div>
     <div class="card" style="text-align:center;">
-      <h2 style="color:#0c4a6e;margin-bottom:4px;">🏙️ Cities Dad Has Visited</h2>
+      <h2 style="color:#0c4a6e;margin-bottom:4px;">🏙️ Cities Visited</h2>
       <div id="citiesSub" style="color:#475569;font-weight:700;font-size:0.94rem;"></div>
     </div>
     <div id="citiesGrid" class="city-grid"></div>
@@ -355,11 +355,11 @@
   <!-- STATES VIEW -->
   <div id="viewStates" class="hidden">
     <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's Dad?</button>
+      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's My Pilot?</button>
       <button class="pill-btn" onclick="setView('cities')">🏙️ Cities Visited</button>
     </div>
     <div class="card" style="text-align:center;border-color:#86efac;">
-      <h2 style="color:#15803d;margin-bottom:4px;">🇺🇸 States Dad Has Visited</h2>
+      <h2 style="color:#15803d;margin-bottom:4px;">🇺🇸 States Visited</h2>
       <div id="statesSub" style="color:#475569;font-weight:700;font-size:0.94rem;margin-bottom:10px;"></div>
       <div style="height:14px;background:#dcfce7;border-radius:999px;overflow:hidden;max-width:360px;margin:0 auto;border:2px solid #86efac;">
         <div id="statesProgFill" style="height:100%;background:linear-gradient(90deg,#22c55e,#0ea5e9);width:0%;transition:width 0.5s;"></div>
@@ -371,7 +371,7 @@
   <!-- INTERNATIONAL VIEW -->
   <div id="viewIntl" class="hidden">
     <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's Dad?</button>
+      <button class="pill-btn" onclick="setView('kids')">⬅️ Back to Where's My Pilot?</button>
       <div style="display:flex;gap:8px;">
         <button class="pill-btn" onclick="setView('states')">🇺🇸 States</button>
         <button class="pill-btn" onclick="setView('kids')">✕ Close</button>
@@ -417,7 +417,7 @@
 <div id="setupModal" class="modal-bg" onclick="if(event.target===this && cfg.icalUrl)closeSetup()">
   <div class="modal-box">
     <button id="setupCloseBtn" class="modal-close" onclick="closeSetup()">✕</button>
-    <h2 style="color:#0c4a6e;margin-bottom:6px;">✈️ Set Up Where's Dad?</h2>
+    <h2 style="color:#0c4a6e;margin-bottom:6px;">✈️ Set Up Where's My Pilot?</h2>
     <p style="font-size:0.86rem;color:#475569;margin-bottom:14px;line-height:1.4;">
       Paste your published iCloud crew calendar link once. Everything runs in your browser — no server or API keys needed!
     </p>
@@ -448,6 +448,6 @@
   </div>
 </div>
 
-<script src="./app.js?v=8"></script>
+<script src="./app.js?v=9"></script>
 </body>
 </html>

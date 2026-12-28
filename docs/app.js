@@ -627,7 +627,7 @@ function renderAll(d, force) {
   document.body.classList.remove("sky-day", "sky-sunset", "sky-night");
   document.body.classList.add("sky-" + (d.dad_sky_phase || "day"));
   const skyLbl = d.dad_sky_phase === "night" ? "🌙 Nighttime" : (d.dad_sky_phase === "sunset" ? "🌅 Sunset" : "☀️ Daytime");
-  document.getElementById("dadClockPill").textContent = `${skyLbl} where Dad is • ${d.dad_local_time}`;
+  document.getElementById("dadClockPill").textContent = `${skyLbl} where your pilot is • ${d.dad_local_time}`;
 
   // Waves sync (preserve unsent batched waves until 5-min flush)
   serverWaves = (d.waves && d.waves.count) || 0;
@@ -653,19 +653,19 @@ function renderAll(d, force) {
     const fp = d.flight_progress;
     if (fp && fp.phase === "taxi_out") {
       emoji.textContent = "🛫";
-      head.textContent = `Dad is taxiing at ${shortCity(d.active_leg.origin_city)}!`;
+      head.textContent = `Your pilot is taxiing at ${shortCity(d.active_leg.origin_city)}!`;
       sub.textContent = `Flight ${d.active_leg.flight} to ${shortCity(d.active_leg.dest_city)} • Waiting for takeoff!`;
     } else if (fp && fp.phase === "taxi_in") {
       emoji.textContent = "🛬";
-      head.textContent = `Dad just landed in ${shortCity(d.active_leg.dest_city)}!`;
+      head.textContent = `Your pilot just landed in ${shortCity(d.active_leg.dest_city)}!`;
       sub.textContent = `Flight ${d.active_leg.flight} • Taxiing to the gate!`;
     } else if (d.live_adsb) {
       emoji.textContent = "✈️☁️";
-      head.textContent = `Dad is flying to ${shortCity(d.active_leg.dest_city)}!`;
+      head.textContent = `Your pilot is flying to ${shortCity(d.active_leg.dest_city)}!`;
       sub.textContent = fp && fp.mins_left ? `Flight ${d.active_leg.flight} • About ${fp.mins_left} min left (live radar)!` : `Flight ${d.active_leg.flight} • Live on radar!`;
     } else {
       emoji.textContent = "🛫⏳";
-      head.textContent = `Dad's flight to ${shortCity(d.active_leg.dest_city)} is getting ready!`;
+      head.textContent = `Your pilot's flight to ${shortCity(d.active_leg.dest_city)} is getting ready!`;
       sub.textContent = `Flight ${d.active_leg.flight} • Waiting for takeoff / live radar signal…`;
     }
     if (d.live_adsb && !d.live_adsb.on_ground && (d.live_adsb.alt_ft || d.live_adsb.gs_kt)) {
@@ -693,16 +693,16 @@ function renderAll(d, force) {
     stats.classList.add("hidden"); prog.style.display = "none";
     if (d.status_mode === "layover") {
       emoji.textContent = d.dad_sleeping ? "🌙😴" : "🏨🧳";
-      head.textContent = d.dad_sleeping ? `Shh... Dad is sleeping in ${shortCity(d.current_city)}!` : `Dad is resting in ${shortCity(d.current_city)}!`;
-      sub.textContent = d.next_leg ? `Next he flies to ${shortCity(d.next_leg.dest_city)} (${d.next_leg.dep_home})!` : "Taking a break before heading home!";
+      head.textContent = d.dad_sleeping ? `Shh... your pilot is sleeping in ${shortCity(d.current_city)}!` : `Your pilot is resting in ${shortCity(d.current_city)}!`;
+      sub.textContent = d.next_leg ? `Next up: flying to ${shortCity(d.next_leg.dest_city)} (${d.next_leg.dep_home})!` : "Taking a break before heading home!";
     } else if (d.status_mode === "airport") {
       emoji.textContent = "🛫🧳";
-      head.textContent = `Dad is at the airport in ${shortCity(d.current_city)}!`;
+      head.textContent = `Your pilot is at the airport in ${shortCity(d.current_city)}!`;
       sub.textContent = d.next_leg ? `Getting ready to fly to ${shortCity(d.next_leg.dest_city)} at ${d.next_leg.dep_time_home}!` : "Getting the plane ready!";
     } else {
       emoji.textContent = "🏡💙";
-      head.textContent = "Dad is HOME!";
-      sub.textContent = d.next_leg ? `His next trip starts ${d.next_leg.dep_home} to ${shortCity(d.next_leg.dest_city)}.` : "No trips coming up right now!";
+      head.textContent = "Your pilot is HOME!";
+      sub.textContent = d.next_leg ? `Next trip starts ${d.next_leg.dep_home} to ${shortCity(d.next_leg.dest_city)}.` : "No trips coming up right now!";
     }
   }
 
@@ -711,8 +711,8 @@ function renderAll(d, force) {
   else {
     sp.classList.remove("hidden");
     const eta = d.home_eta.split("(")[0].trim();
-    sp.textContent = d.sleeps_until_home === 0 ? `🎉 Dad comes home TODAY! (${eta})` :
-      (d.sleeps_until_home === 1 ? `🌙 Just 1 sleep until Dad's home! (${eta})` : `🌙 ${d.sleeps_until_home} sleeps until Dad's home! (${eta})`);
+    sp.textContent = d.sleeps_until_home === 0 ? `🎉 Your pilot comes home TODAY! (${eta})` :
+      (d.sleeps_until_home === 1 ? `🌙 Just 1 sleep until your pilot's home! (${eta})` : `🌙 ${d.sleeps_until_home} sleeps until your pilot's home! (${eta})`);
   }
 
   // Weather
@@ -720,7 +720,7 @@ function renderAll(d, force) {
   if (d.weather_dad && (deviceWeather || d.weather_home)) {
     document.getElementById("weatherGrid").classList.remove("hidden");
     document.getElementById("wDadEmoji").textContent = d.weather_dad.emoji;
-    document.getElementById("wDadCity").textContent = d.status_mode === "home" ? "Where Dad Is (Home)" : `Where Dad Is (${shortCity(d.current_city)})`;
+    document.getElementById("wDadCity").textContent = d.status_mode === "home" ? "Where My Pilot Is (Home)" : `Where My Pilot Is (${shortCity(d.current_city)})`;
     document.getElementById("wDadTemp").textContent = `${d.weather_dad.temp_f}°F`;
     document.getElementById("wDadDesc").textContent = d.weather_dad.desc;
     applyHereWeather();
@@ -768,7 +768,7 @@ function renderAll(d, force) {
     const cList = p.countries_detail || [];
     document.getElementById("intlSub").textContent = cList.length
       ? `${cList.length} ${cList.length === 1 ? "country" : "countries"} (${p.intl_count} ${p.intl_count === 1 ? "city" : "cities"}) explored — tap any country!`
-      : "No international stamps yet — stay tuned for Dad's next overseas adventure! ✈️";
+      : "No international stamps yet — stay tuned for the next overseas adventure! ✈️";
     document.getElementById("intlGrid").innerHTML = cList.map(co => `
       <button type="button" class="state-card" onclick="openCountryModal(${JSON.stringify(co.name).replace(/"/g, '&quot;')})">
         <div class="flag-wrap">${co.iso ? `<img src="https://flagcdn.com/w160/${co.iso}.png" alt="${co.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='🌎'">` : "🌎"}</div>
@@ -968,7 +968,7 @@ let waveFlushTimer = null;
 const WAVE_BATCH_DELAY_MS = 5 * 60 * 1000;
 
 function renderWaveCount() {
-  document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} to Dad! 💙` : "";
+  document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} to your pilot! 💙` : "";
 }
 
 function flushWaves(useKeepalive = false) {
