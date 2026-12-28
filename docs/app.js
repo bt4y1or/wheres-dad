@@ -1238,23 +1238,48 @@ async function saveSetup() {
   load(true);
 }
 
-async function copyShareLink() {
-  const icalUrl = document.getElementById("cfgIcal").value.trim();
-  if (!icalUrl) { document.getElementById("setupMsg").textContent = "Paste your iCloud calendar URL first!"; return; }
-  const curCity = document.getElementById("cfgCity").value.trim().toLowerCase();
-  if (curCity && curCity !== lastResolvedCity) await syncHomeCityLocation(true);
-  const payload = {
-    u: icalUrl,
-    c: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
-    i: (document.getElementById("cfgIata").value.trim() || "ATL").toUpperCase(),
-    la: pendingLat || 33.6407,
-    lo: pendingLon || -84.4277,
-    tz: document.getElementById("cfgTz").value.trim() || "America/New_York",
-  };
+async function copyShareLink(fromTopbar = false) {
+  let payload;
+  if (fromTopbar) {
+    if (!cfg.icalUrl) {
+      openSetup();
+      document.getElementById("setupMsg").textContent = "Paste your iCloud calendar URL first!";
+      return;
+    }
+    payload = {
+      u: cfg.icalUrl,
+      c: cfg.homeCity || "Atlanta, GA",
+      i: (cfg.homeIata || "ATL").toUpperCase(),
+      la: cfg.homeLat || 33.6407,
+      lo: cfg.homeLon || -84.4277,
+      tz: cfg.homeTz || "America/New_York",
+    };
+  } else {
+    const icalUrl = document.getElementById("cfgIcal").value.trim();
+    if (!icalUrl) { document.getElementById("setupMsg").textContent = "Paste your iCloud calendar URL first!"; return; }
+    const curCity = document.getElementById("cfgCity").value.trim().toLowerCase();
+    if (curCity && curCity !== lastResolvedCity) await syncHomeCityLocation(true);
+    payload = {
+      u: icalUrl,
+      c: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
+      i: (document.getElementById("cfgIata").value.trim() || "ATL").toUpperCase(),
+      la: pendingLat || 33.6407,
+      lo: pendingLon || -84.4277,
+      tz: document.getElementById("cfgTz").value.trim() || "America/New_York",
+    };
+  }
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const shareUrl = `${location.origin}${location.pathname}#cfg=${b64}`;
   navigator.clipboard.writeText(shareUrl).then(() => {
-    document.getElementById("setupMsg").textContent = "✅ Family link copied! Text it to your spouse/kids — it auto-configures on tap!";
+    if (fromTopbar) {
+      const btn = document.getElementById("btnShare");
+      if (btn) {
+        btn.textContent = "✅ Link Copied!";
+        setTimeout(() => { btn.textContent = "📋 Copy Family Link"; }, 2500);
+      }
+    } else {
+      document.getElementById("setupMsg").textContent = "✅ Family link copied! Text it to your spouse/kids — it auto-configures on tap!";
+    }
   }).catch(() => {
     prompt("Copy this family link:", shareUrl);
   });
