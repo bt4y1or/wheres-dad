@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Where's My Pilot?">
+<meta name="theme-color" content="#38bdf8">
 <title>✈️ Where's My Pilot?</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -548,6 +552,18 @@
       <button class="setup-btn soft" type="button" onclick="autofillHomeFromGPS()">📍 Use My Location</button>
       <button class="setup-btn" type="button" onclick="saveSetup()">💾 Save & Launch</button>
       <button class="setup-btn green" type="button" onclick="copyShareLink()">📋 Copy Family Link</button>
+      <button class="setup-btn soft" type="button" onclick="document.getElementById('iosHelp').classList.toggle('hidden')">📲 Add to iOS Home Screen</button>
+    </div>
+    <div id="iosHelp" class="hidden" style="margin-top:10px;background:#f0f9ff;border:2px solid #bae6fd;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
+      <div style="font-weight:900;color:#0369a1;margin-bottom:6px;">📲 Make It Look &amp; Feel Like an App (iPhone / iPad)</div>
+      <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+        <li>Open <strong>Where's My Pilot?</strong> in <strong>Safari</strong> (must be Safari, not Chrome or an in-app browser).</li>
+        <li>Tap the <strong>Share</strong> button (the square with an upward arrow ⬆️) at the bottom of Safari.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong> in the top-right corner.</li>
+        <li>Launch the new <strong>Where's My Pilot?</strong> icon from your Home Screen — it opens full-screen without Safari's address bar!</li>
+      </ol>
+      <div style="margin-top:8px;font-size:0.76rem;color:#475569;">💡 Tip: iOS gives Home Screen apps their own storage, so if it opens to Setup the first time, paste your calendar URL (or open your Family Link in Safari before adding) once and it will stay saved.</div>
     </div>
     <div id="setupMsg" style="font-size:0.82rem;font-weight:800;color:#16a34a;margin-top:10px;"></div>
   </div>
