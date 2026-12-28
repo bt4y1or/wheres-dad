@@ -58,6 +58,7 @@ let cfg = {
 };
 
 let currentView = "kids";
+let passportScope = "all";
 let familyId = null;
 let lastData = null;
 let waves = 0;
@@ -387,13 +388,18 @@ async function fetchAdsb(callsign) {
   }
 }
 
-function computePassport(events, nowSec) {
+function yearInTz(sec, tz) {
+  return Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric" }).format(new Date(sec * 1000)));
+}
+
+function computePassport(events, nowSec, filterYear = null) {
   const cityMap = {}, stateMap = {};
   let totalLegs = 0, totalMiles = 0;
   for (const ev of events) {
     if (ev.kind !== "trip") continue;
     for (const leg of ev.legs) {
       if (leg.dep_utc > nowSec) continue;
+      if (filterYear != null && yearInTz(leg.dep_utc, cfg.homeTz) !== filterYear) continue;
       totalLegs++;
       const o = airportInfo(leg.origin), d = airportInfo(leg.dest);
       totalMiles += haversineMiles(o.lat, o.lon, d.lat, d.lon);
@@ -704,6 +710,10 @@ async function load(force = false) {
       decryptNoteObj(kvState ? kvState.kid_note : null),
     ]);
 
+    const curYear = yearInTz(nowSec, cfg.homeTz);
+    const passportAll = computePassport(events, nowSec, null);
+    const passportYear = computePassport(events, nowSec, curYear);
+
     lastData = {
       status_mode: statusMode, headline, subline, home_eta: homeEta, sleeps_until_home: sleeps,
       current_iata: currentIata, current_city: currentCity, current_lat: currentLat, current_lon: currentLon,
@@ -715,7 +725,7 @@ async function load(force = false) {
       kid_note: decKidNote,
       waves: kvState && kvState.waves ? kvState.waves : { count: waves, last_wave_at: null },
       map_trip: mapTrip, city_facts: cityFacts,
-      passport: computePassport(events, nowSec), upcoming,
+      passport: passportAll, passport_all: passportAll, passport_year: passportYear, passport_year_num: curYear, upcoming,
       updated_at: fmtInTz(nowSec, cfg.homeTz, { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true }),
     };
 
@@ -744,6 +754,70 @@ const DC_FLAG_SVG = "data:image/svg+xml," + encodeURIComponent(
 );
 function stateFlagUrl(code) {
   return code === "DC" ? DC_FLAG_SVG : `https://flagcdn.com/w160/us-${code.toLowerCase()}.png`;
+}
+
+function activePassport(d = lastData) {
+  if (!d) return null;
+  return passportScope === "year" ? (d.passport_year || d.passport) : (d.passport_all || d.passport);
+}
+
+function setPassportScope(scope) {
+  passportScope = scope === "year" ? "year" : "all";
+  document.querySelectorAll(".pass-filter").forEach(sel => { sel.value = passportScope; });
+  if (lastData) renderPassport(lastData);
+}
+
+function renderPassport(d) {
+  const pAll = d.passport_all || d.passport;
+  const p = activePassport(d);
+  const yr = d.passport_year_num || new Date().getFullYear();
+  document.querySelectorAll(".pass-filter").forEach(sel => {
+    const yrOpt = sel.querySelector('option[value="year"]');
+    if (yrOpt) yrOpt.textContent = `This Year (${yr})`;
+    sel.value = passportScope;
+  });
+  if (pAll && pAll.total_miles > 0 && p) {
+    document.getElementById("passportCard").classList.remove("hidden");
+    document.getElementById("pMiles").textContent = p.total_miles.toLocaleString();
+    document.getElementById("pCities").textContent = p.cities_count;
+    document.getElementById("pStates").textContent = p.states_count;
+    document.getElementById("pIntl").textContent = p.intl_count || 0;
+    document.getElementById("pMoon").textContent = p.total_miles > 0
+      ? `🌍 That's ${p.earth_laps}x around the Earth — and ${p.moon_pct}% of the way to the Moon! 🚀`
+      : `✈️ No flights logged yet for ${yr} — stay tuned!`;
+    document.getElementById("pStamps").innerHTML = p.states.map(st => `<span class="stamp" onclick="setView('states')">⭐ ${st}</span>`).join("");
+
+    // Cities & States subviews
+    const scopeLbl = passportScope === "year" ? ` in ${yr}` : "";
+    document.getElementById("citiesSub").textContent = `${p.cities_count} cities across ${p.states_count} states${scopeLbl} (${p.total_miles.toLocaleString()} miles flown!)`;
+    document.getElementById("citiesGrid").innerHTML = p.cities_detail.map(c => `
+      <div class="city-card">
+        <div class="city-top"><div class="city-name">✈️ ${c.city}</div><span class="iata-badge">${c.iata}</span></div>
+        <div class="city-meta">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>
+        ${c.fact ? `<div class="city-fact">${c.fact}</div>` : ""}
+      </div>`).join("");
+
+    const usCount = p.states_detail.filter(s => s.code !== "DC").length;
+    document.getElementById("statesSub").textContent = `${p.states_count} of 50 US states explored${scopeLbl} — tap any state!`;
+    document.getElementById("statesProgFill").style.width = `${Math.min(100, Math.round((usCount / 50) * 100))}%`;
+    document.getElementById("statesGrid").innerHTML = p.states_detail.map(s => `
+      <button type="button" class="state-card" onclick="openStateModal('${s.code}')">
+        <div class="flag-wrap"><img src="${stateFlagUrl(s.code)}" alt="${s.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='<b>${s.code}</b>'"></div>
+        <div class="state-name">${s.name}</div>
+        <div class="state-sub">${s.cities_count} ${s.cities_count === 1 ? "city" : "cities"} ▸</div>
+      </button>`).join("");
+
+    const cList = p.countries_detail || [];
+    document.getElementById("intlSub").textContent = cList.length
+      ? `${cList.length} ${cList.length === 1 ? "country" : "countries"} (${p.intl_count} ${p.intl_count === 1 ? "city" : "cities"}) explored${scopeLbl} — tap any country!`
+      : `No international stamps yet${scopeLbl} — stay tuned for the next overseas adventure! ✈️`;
+    document.getElementById("intlGrid").innerHTML = cList.map(co => `
+      <button type="button" class="state-card" onclick="openCountryModal(${JSON.stringify(co.name).replace(/"/g, '&quot;')})">
+        <div class="flag-wrap">${co.iso ? `<img src="https://flagcdn.com/w160/${co.iso}.png" alt="${co.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='🌎'">` : "🌎"}</div>
+        <div class="state-name">${co.name}</div>
+        <div class="state-sub">${co.cities_count} ${co.cities_count === 1 ? "city" : "cities"} ▸</div>
+      </button>`).join("");
+  }
 }
 
 function renderAll(d, force) {
@@ -913,46 +987,7 @@ function renderAll(d, force) {
   } else cfCard.classList.add("hidden");
 
   // Passport
-  const p = d.passport;
-  if (p && p.total_miles > 0) {
-    document.getElementById("passportCard").classList.remove("hidden");
-    document.getElementById("pMiles").textContent = p.total_miles.toLocaleString();
-    document.getElementById("pCities").textContent = p.cities_count;
-    document.getElementById("pStates").textContent = p.states_count;
-    document.getElementById("pIntl").textContent = p.intl_count || 0;
-    document.getElementById("pMoon").textContent = `🌍 That's ${p.earth_laps}x around the Earth — and ${p.moon_pct}% of the way to the Moon! 🚀`;
-    document.getElementById("pStamps").innerHTML = p.states.map(st => `<span class="stamp" onclick="setView('states')">⭐ ${st}</span>`).join("");
-
-    // Cities & States subviews
-    document.getElementById("citiesSub").textContent = `${p.cities_count} cities across ${p.states_count} states (${p.total_miles.toLocaleString()} miles flown!)`;
-    document.getElementById("citiesGrid").innerHTML = p.cities_detail.map(c => `
-      <div class="city-card">
-        <div class="city-top"><div class="city-name">✈️ ${c.city}</div><span class="iata-badge">${c.iata}</span></div>
-        <div class="city-meta">${c.visits} ${c.visits === 1 ? "visit" : "visits"}</div>
-        ${c.fact ? `<div class="city-fact">${c.fact}</div>` : ""}
-      </div>`).join("");
-
-    const usCount = p.states_detail.filter(s => s.code !== "DC").length;
-    document.getElementById("statesSub").textContent = `${p.states_count} of 50 US states explored — tap any state!`;
-    document.getElementById("statesProgFill").style.width = `${Math.min(100, Math.round((usCount / 50) * 100))}%`;
-    document.getElementById("statesGrid").innerHTML = p.states_detail.map(s => `
-      <button type="button" class="state-card" onclick="openStateModal('${s.code}')">
-        <div class="flag-wrap"><img src="${stateFlagUrl(s.code)}" alt="${s.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='<b>${s.code}</b>'"></div>
-        <div class="state-name">${s.name}</div>
-        <div class="state-sub">${s.cities_count} ${s.cities_count === 1 ? "city" : "cities"} ▸</div>
-      </button>`).join("");
-
-    const cList = p.countries_detail || [];
-    document.getElementById("intlSub").textContent = cList.length
-      ? `${cList.length} ${cList.length === 1 ? "country" : "countries"} (${p.intl_count} ${p.intl_count === 1 ? "city" : "cities"}) explored — tap any country!`
-      : "No international stamps yet — stay tuned for the next overseas adventure! ✈️";
-    document.getElementById("intlGrid").innerHTML = cList.map(co => `
-      <button type="button" class="state-card" onclick="openCountryModal(${JSON.stringify(co.name).replace(/"/g, '&quot;')})">
-        <div class="flag-wrap">${co.iso ? `<img src="https://flagcdn.com/w160/${co.iso}.png" alt="${co.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='🌎'">` : "🌎"}</div>
-        <div class="state-name">${co.name}</div>
-        <div class="state-sub">${co.cities_count} ${co.cities_count === 1 ? "city" : "cities"} ▸</div>
-      </button>`).join("");
-  }
+  renderPassport(d);
 
   // Parent View
   const pHero = document.getElementById("pHero"), pPill = document.getElementById("pPill");
@@ -1105,13 +1140,14 @@ function setView(v) {
 }
 
 function openStateModal(code) {
-  if (!lastData || !lastData.passport) return;
-  const st = lastData.passport.states_detail.find(s => s.code === code);
+  const p = activePassport();
+  if (!p) return;
+  const st = p.states_detail.find(s => s.code === code);
   if (!st) return;
   document.getElementById("mFlag").innerHTML = `<img src="${stateFlagUrl(st.code)}" alt="${st.name} flag">`;
   document.getElementById("mTitle").textContent = st.name;
   document.getElementById("mSub").textContent = `${st.cities_count} ${st.cities_count === 1 ? "city" : "cities"} visited • ${st.visits} flight visits`;
-  const cities = lastData.passport.cities_detail.filter(c => c.state === code);
+  const cities = p.cities_detail.filter(c => c.state === code);
   document.getElementById("mList").innerHTML = cities.map(c => `
     <div style="background:#f0f9ff;border:2px solid #bae6fd;border-radius:16px;padding:12px 14px;">
       <div class="city-top"><div class="city-name">✈️ ${c.city}</div><span class="iata-badge">${c.iata}</span></div>
@@ -1121,8 +1157,9 @@ function openStateModal(code) {
   document.getElementById("stateModal").classList.add("open");
 }
 function openCountryModal(countryName) {
-  if (!lastData || !lastData.passport) return;
-  const co = (lastData.passport.countries_detail || []).find(c => c.name === countryName);
+  const p = activePassport();
+  if (!p) return;
+  const co = (p.countries_detail || []).find(c => c.name === countryName);
   if (!co) return;
   document.getElementById("mFlag").innerHTML = co.iso
     ? `<img src="https://flagcdn.com/w160/${co.iso}.png" alt="${co.name} flag" onerror="this.parentElement.innerHTML='🌎'">`

@@ -78,6 +78,11 @@
   .p-ack { font-size: 0.82rem; font-weight: 700; margin-top: 8px; color: #94a3b8; }
   .p-ack.ok { color: #4ade80; }
   .p-kid-msg { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 12px; margin-top: 10px; }
+  .pass-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .pass-filter {
+    background: #f0fdf4; color: #166534; border: 2px solid #86efac; border-radius: 999px;
+    padding: 5px 12px; font-weight: 800; font-size: 0.84rem; cursor: pointer; font-family: inherit;
+  }
 
   .card {
     background: #fff; border-radius: 26px; padding: 20px; margin-bottom: 14px;
@@ -321,7 +326,13 @@
     </div>
 
     <div id="passportCard" class="card hidden" style="border-color:#86efac;">
-      <div class="stops-title" style="color:#15803d;">🏆 Pilot's Explorer Passport</div>
+      <div class="pass-head">
+        <div class="stops-title" style="color:#15803d;margin-bottom:0;">🏆 Pilot's Explorer Passport</div>
+        <select class="pass-filter" aria-label="Passport time range" onchange="setPassportScope(this.value)">
+          <option value="all">All Time</option>
+          <option value="year">This Year</option>
+        </select>
+      </div>
       <div class="pass-grid">
         <div class="pass-box"><div id="pMiles" class="pass-num">0</div><div class="pass-lbl">Miles Flown</div></div>
         <div class="pass-box pass-link" onclick="setView('cities')"><div id="pCities" class="pass-num">0</div><div class="pass-lbl">Cities Visited</div><div class="pass-tap">Tap to view ▸</div></div>
@@ -410,7 +421,11 @@
     </div>
     <div class="card" style="text-align:center;">
       <h2 style="color:#0c4a6e;margin-bottom:4px;">🏙️ Cities Visited</h2>
-      <div id="citiesSub" style="color:#475569;font-weight:700;font-size:0.94rem;"></div>
+      <div id="citiesSub" style="color:#475569;font-weight:700;font-size:0.94rem;margin-bottom:10px;"></div>
+      <select class="pass-filter" aria-label="Passport time range" onchange="setPassportScope(this.value)">
+        <option value="all">All Time</option>
+        <option value="year">This Year</option>
+      </select>
     </div>
     <div id="citiesGrid" class="city-grid"></div>
   </div>
@@ -430,6 +445,12 @@
       <div style="height:14px;background:#dcfce7;border-radius:999px;overflow:hidden;max-width:360px;margin:0 auto;border:2px solid #86efac;">
         <div id="statesProgFill" style="height:100%;background:linear-gradient(90deg,#22c55e,#0ea5e9);width:0%;transition:width 0.5s;"></div>
       </div>
+      <div style="margin-top:10px;">
+        <select class="pass-filter" aria-label="Passport time range" onchange="setPassportScope(this.value)">
+          <option value="all">All Time</option>
+          <option value="year">This Year</option>
+        </select>
+      </div>
     </div>
     <div id="statesGrid" class="state-grid"></div>
   </div>
@@ -445,7 +466,11 @@
     </div>
     <div class="card" style="text-align:center;border-color:#7dd3fc;">
       <h2 style="color:#0369a1;margin-bottom:4px;">🌎 International Destinations</h2>
-      <div id="intlSub" style="color:#475569;font-weight:700;font-size:0.94rem;"></div>
+      <div id="intlSub" style="color:#475569;font-weight:700;font-size:0.94rem;margin-bottom:10px;"></div>
+      <select class="pass-filter" aria-label="Passport time range" onchange="setPassportScope(this.value)">
+        <option value="all">All Time</option>
+        <option value="year">This Year</option>
+      </select>
     </div>
     <div id="intlGrid" class="state-grid"></div>
   </div>
@@ -528,6 +553,6 @@
   </div>
 </div>
 
-<script src="./app.js?v=15"></script>
+<script src="./app.js?v=16"></script>
 </body>
 </html>
