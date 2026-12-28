@@ -490,6 +490,20 @@
     <div class="field">
       <label>Published iCloud Calendar URL (webcal:// or https://)</label>
       <input id="cfgIcal" type="url" placeholder="webcal://p149-caldav.icloud.com/published/2/..."/>
+      <button type="button" class="setup-btn soft" style="margin-top:8px;padding:6px 12px;font-size:0.8rem;" onclick="const el=document.getElementById('micrewHelp');el.classList.toggle('hidden');">❓ How to find my MiCrew calendar</button>
+      <div id="micrewHelp" class="hidden" style="margin-top:8px;background:#f0f9ff;border:2px solid #bae6fd;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
+        <div style="font-weight:900;color:#0369a1;margin-bottom:6px;">📱 Finding Your MiCrew Link in Apple Calendar</div>
+        <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+          <li>In the <strong>MiCrew</strong> app, make sure your schedule is syncing to an <strong>iCloud</strong> calendar (not "On My iPhone" or Gmail/Exchange).</li>
+          <li>Open the <strong>Apple Calendar</strong> app on your iPhone or iPad.</li>
+          <li>Tap <strong>Calendars</strong> at the bottom of the screen.</li>
+          <li>Find your <strong>MiCrew</strong> calendar under <strong>iCloud</strong> and tap the <strong>ⓘ</strong> button next to it.</li>
+          <li>Scroll down and turn ON <strong>Public Calendar</strong>.</li>
+          <li>Tap <strong>Share Link…</strong> → <strong>Copy</strong> (it will start with <code>webcal://</code>).</li>
+          <li>Paste that link into the box above and tap <strong>💾 Save &amp; Launch</strong>!</li>
+        </ol>
+        <div style="margin-top:8px;font-size:0.76rem;color:#475569;">🔒 Your calendar link is saved only on your device and inside your private Family Link — never stored on our server.</div>
+      </div>
     </div>
     <div class="field-row">
       <div class="field">
