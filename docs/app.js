@@ -160,6 +160,14 @@ function haversineMiles(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+function bearingDeg(lat1, lon1, lat2, lon2) {
+  const toRad = d => d * Math.PI / 180;
+  const p1 = toRad(lat1), p2 = toRad(lat2), dl = toRad(lon2 - lon1);
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
+}
+
 // Convert wall-clock (y, m0, d, hh, mm) in a specific IANA timezone to epoch seconds
 function zonedToUtcSec(y, m0, d, hh, mm, tz) {
   const guess = Date.UTC(y, m0, d, hh, mm, 0);
@@ -341,12 +349,13 @@ async function fetchAdsb(callsign) {
     const ac = (d.ac || [])[0];
     if (!ac || ac.lat == null) return null;
     const onGround = ac.alt_baro === "ground" || ac.alt_baro === 0 || (ac.alt_baro == null && (ac.gs || 0) < 50);
+    const hdg = ac.track ?? ac.true_heading ?? ac.mag_heading ?? ac.nav_heading ?? null;
     return {
       callsign: (ac.flight || callsign).trim(),
       lat: ac.lat, lon: ac.lon,
       alt_ft: onGround ? 0 : ac.alt_baro,
       on_ground: onGround,
-      gs_kt: ac.gs, track: ac.track || 0, reg: ac.r || ""
+      gs_kt: ac.gs, track: hdg, reg: ac.r || ""
     };
   } catch { return null; }
 }
@@ -842,13 +851,20 @@ function renderAll(d, force) {
   bounds.push([cfg.homeLat, cfg.homeLon]);
 
   if (d.live_adsb && d.live_adsb.lat != null) {
+    let heading = d.live_adsb.track;
+    if (heading == null && d.active_leg) {
+      const dstInfo = airportInfo(d.active_leg.dest);
+      heading = bearingDeg(d.live_adsb.lat, d.live_adsb.lon, dstInfo.lat, dstInfo.lon);
+    }
+    const rot = Math.round(heading || 0);
+    const planeSvg = `<svg viewBox="0 0 24 24" width="32" height="32" style="display:block;transform:rotate(${rot}deg);transform-origin:50% 50%;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.55));"><path d="M12 2L14.2 9.2L21 13.5V15.5L14.2 13.2L13.8 18.8L16.5 20.5V22L12 20.8L7.5 22V20.5L10.2 18.8L9.8 13.2L3 15.5V13.5L9.8 9.2L12 2Z" fill="#0284c7" stroke="#ffffff" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
     const planeIcon = L.divIcon({
       className: "",
-      html: `<div style="font-size:28px;transform:rotate(${(d.live_adsb.track || 0) - 45}deg);filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">✈️</div>`,
-      iconSize: [30, 30], iconAnchor: [15, 15]
+      html: planeSvg,
+      iconSize: [32, 32], iconAnchor: [16, 16]
     });
     L.marker([d.live_adsb.lat, d.live_adsb.lon], { icon: planeIcon })
-      .bindPopup(`<strong>${d.live_adsb.callsign} (LIVE)</strong><br>${d.live_adsb.on_ground ? "On ground" : `Alt: ${d.live_adsb.alt_ft != null ? Number(d.live_adsb.alt_ft).toLocaleString() + " ft" : "?"}`}<br>Speed: ${d.live_adsb.gs_kt != null ? Math.round(d.live_adsb.gs_kt) + " kts" : "?"}`)
+      .bindPopup(`<strong>${d.live_adsb.callsign} (LIVE)</strong><br>${d.live_adsb.on_ground ? "On ground" : `Alt: ${d.live_adsb.alt_ft != null ? Number(d.live_adsb.alt_ft).toLocaleString() + " ft" : "?"}`}<br>Speed: ${d.live_adsb.gs_kt != null ? Math.round(d.live_adsb.gs_kt) + " kts" : "?"}${heading != null ? `<br>Heading: ${rot}°` : ""}`)
       .addTo(layerGroup);
     bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
   }
