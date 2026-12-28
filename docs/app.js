@@ -489,6 +489,25 @@ async function decryptNoteObj(note) {
   return { ...note, text: plain, encrypted: note.text.startsWith("enc:v1:") };
 }
 
+let kvCache = { ts: 0, fid: null, data: null };
+const KV_CACHE_TTL_MS = 150 * 1000; // 2.5 min between background /state (KV) checks
+
+async function fetchKvState(force = false) {
+  if (!familyId) return null;
+  if (!force && kvCache.fid === familyId && kvCache.data && (Date.now() - kvCache.ts) < KV_CACHE_TTL_MS) {
+    return kvCache.data;
+  }
+  try {
+    const r = await fetch(`${WORKER_URL}/state?fid=${familyId}`);
+    if (!r.ok) return kvCache.fid === familyId ? kvCache.data : null;
+    const data = await r.json();
+    kvCache = { ts: Date.now(), fid: familyId, data };
+    return data;
+  } catch {
+    return kvCache.fid === familyId ? kvCache.data : null;
+  }
+}
+
 async function load(force = false) {
   if (!cfg.icalUrl) { openSetup(); return; }
   if (force) refreshDeviceWeather(true);
@@ -626,7 +645,7 @@ async function load(force = false) {
     const [wHome, wDad, kvState] = await Promise.all([
       fetchWeather(cfg.homeLat, cfg.homeLon),
       statusMode === "home" ? Promise.resolve(null) : fetchWeather(currentLat, currentLon),
-      familyId ? fetch(`${WORKER_URL}/state?fid=${familyId}`).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
+      fetchKvState(force),
     ]);
 
     const mapTrip = activeTrip || events.find(ev => ev.kind === "trip" && ev.start_utc > nowSec) || null;
@@ -1096,7 +1115,7 @@ function closeStateModal() { document.getElementById("stateModal").classList.rem
 let serverWaves = 0;
 let pendingWaves = 0;
 let waveFlushTimer = null;
-const WAVE_BATCH_DELAY_MS = 5 * 60 * 1000;
+const WAVE_BATCH_DELAY_MS = 15 * 60 * 1000;
 
 function renderWaveCount() {
   document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} to your pilot! 💙` : "";
@@ -1126,7 +1145,16 @@ function flushWaves(useKeepalive = false) {
 }
 
 window.addEventListener("pagehide", () => flushWaves(true));
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushWaves(true); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    flushWaves(true);
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  } else if (cfg.icalUrl) {
+    if ((Date.now() - kvCache.ts) > 30000) kvCache.ts = 0;
+    load(false);
+    refreshDeviceWeather(false);
+  }
+});
 
 function waveToDad(ev) {
   pendingWaves++;
@@ -1150,31 +1178,31 @@ async function saveNote() {
   const plain = document.getElementById("dadNoteInput").value.trim();
   const text = plain ? await encryptNoteText(plain) : "";
   const r = await fetch(`${WORKER_URL}/note?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, tz: cfg.homeTz }) });
-  if (r.ok) { document.getElementById("noteSavedMsg").textContent = plain ? "Saved 🔒!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("noteSavedMsg").textContent = "", 2500); }
+  if (r.ok) { kvCache.ts = 0; document.getElementById("noteSavedMsg").textContent = plain ? "Saved 🔒!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("noteSavedMsg").textContent = "", 2500); }
 }
 async function clearNote() { document.getElementById("dadNoteInput").value = ""; await saveNote(); }
 async function ackPilotNote() {
   if (!familyId) return;
   const r = await fetch(`${WORKER_URL}/note/ack?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tz: cfg.homeTz }) });
-  if (r.ok) load(false);
+  if (r.ok) { kvCache.ts = 0; load(false); }
 }
 async function saveKidNote() {
   if (!familyId) return;
   const plain = document.getElementById("kidNoteInput").value.trim();
   const text = plain ? await encryptNoteText(plain) : "";
   const r = await fetch(`${WORKER_URL}/kid-note?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, tz: cfg.homeTz }) });
-  if (r.ok) { document.getElementById("kidNoteSavedMsg").textContent = plain ? "Sent 🔒!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("kidNoteSavedMsg").textContent = "", 2500); }
+  if (r.ok) { kvCache.ts = 0; document.getElementById("kidNoteSavedMsg").textContent = plain ? "Sent 🔒!" : "Cleared!"; load(false); setTimeout(() => document.getElementById("kidNoteSavedMsg").textContent = "", 2500); }
 }
 async function clearKidNote() { document.getElementById("kidNoteInput").value = ""; await saveKidNote(); }
 async function ackKidNote() {
   if (!familyId) return;
   const r = await fetch(`${WORKER_URL}/kid-note/ack?fid=${familyId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tz: cfg.homeTz }) });
-  if (r.ok) load(false);
+  if (r.ok) { kvCache.ts = 0; load(false); }
 }
 async function resetWaves() {
   if (!familyId) return;
   const r = await fetch(`${WORKER_URL}/wave/reset?fid=${familyId}`, { method: "POST" });
-  if (r.ok) { serverWaves = 0; pendingWaves = 0; waves = 0; if (waveFlushTimer) { clearTimeout(waveFlushTimer); waveFlushTimer = null; } renderWaveCount(); document.getElementById("parentWaveCount").textContent = "0 waves"; document.getElementById("parentWaveLast").textContent = ""; }
+  if (r.ok) { kvCache.ts = 0; serverWaves = 0; pendingWaves = 0; waves = 0; if (waveFlushTimer) { clearTimeout(waveFlushTimer); waveFlushTimer = null; } renderWaveCount(); document.getElementById("parentWaveCount").textContent = "0 waves"; document.getElementById("parentWaveLast").textContent = ""; }
 }
 
 function applyHereWeather() {
@@ -1218,8 +1246,9 @@ function refreshDeviceWeather(force) {
 }
 
 function schedulePoll() {
-  if (pollTimer) clearTimeout(pollTimer);
-  pollTimer = setTimeout(() => { load(false); refreshDeviceWeather(false); }, isFlying ? 5000 : 30000);
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  if (document.hidden) return;
+  pollTimer = setTimeout(() => { load(false); refreshDeviceWeather(false); }, isFlying ? 15000 : 60000);
 }
 
 // Setup & Shareable Family Link (#cfg=...)
@@ -1384,6 +1413,7 @@ async function saveSetup() {
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
   familyId = await computeFamilyId(cfg.icalUrl);
   icsCache = { ts: 0, events: [] };
+  kvCache = { ts: 0, fid: null, data: null };
   hasFitBounds = false;
   closeSetup();
   load(true);
