@@ -66,7 +66,8 @@ let lastHomeWeather = null;
 let icsCache = { ts: 0, events: [] };
 let weatherCache = {};
 let hasFitBounds = false;
-let lastBounds = [];
+let lastFocusCenter = null;
+let lastFocusPts = [];
 let isFlying = false;
 let pollTimer = null;
 
@@ -99,22 +100,24 @@ function setMapStyle(style) {
   document.querySelectorAll(".style-btn[data-style]").forEach(b => b.classList.toggle("active", b.dataset.style === style));
 }
 
-function fitHomeCentered(pts, pad = 38) {
+function fitDadCentered(center, pts, pad = 42) {
   map.invalidateSize(false);
+  const cLat = (center && center[0] != null) ? center[0] : cfg.homeLat;
+  const cLon = (center && center[1] != null) ? center[1] : cfg.homeLon;
   let maxDLat = 0, maxDLon = 0;
   for (const [lat, lon] of (pts || [])) {
     if (lat == null || lon == null) continue;
-    maxDLat = Math.max(maxDLat, Math.abs(lat - cfg.homeLat));
-    maxDLon = Math.max(maxDLon, Math.abs(lon - cfg.homeLon));
+    maxDLat = Math.max(maxDLat, Math.abs(lat - cLat));
+    maxDLon = Math.max(maxDLon, Math.abs(lon - cLon));
   }
   if (maxDLat < 0.05 && maxDLon < 0.05) {
-    map.setView([cfg.homeLat, cfg.homeLon], 7);
+    map.setView([cLat, cLon], 7);
     return;
   }
   map.fitBounds([
-    [cfg.homeLat - maxDLat, cfg.homeLon - maxDLon],
-    [cfg.homeLat + maxDLat, cfg.homeLon + maxDLon],
-  ], { padding: [pad, pad], maxZoom: 9 });
+    [cLat - maxDLat, cLon - maxDLon],
+    [cLat + maxDLat, cLon + maxDLon],
+  ], { padding: [pad, pad], maxZoom: 10 });
 }
 
 function toggleFullscreen() {
@@ -123,7 +126,7 @@ function toggleFullscreen() {
   document.getElementById("fsBtn").textContent = isFs ? "✕ Exit Full Screen" : "⛶ Full Screen";
   setTimeout(() => {
     map.invalidateSize();
-    fitHomeCentered(lastBounds, 35);
+    fitDadCentered(lastFocusCenter, lastFocusPts, 38);
   }, 120);
 }
 
@@ -839,11 +842,27 @@ function renderAll(d, force) {
       .addTo(layerGroup);
     bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
   }
-  lastBounds = bounds;
-  if (bounds.length && (!hasFitBounds || force)) {
+  // Focus map on Dad's current location, zoomed to include his next destination
+  let dadCenter = [d.current_lat != null ? d.current_lat : cfg.homeLat, d.current_lon != null ? d.current_lon : cfg.homeLon];
+  const focusPts = [];
+  if (d.live_adsb && d.live_adsb.lat != null) {
+    dadCenter = [d.live_adsb.lat, d.live_adsb.lon];
+  } else if (d.active_leg) {
+    const oInfo = airportInfo(d.active_leg.origin);
+    dadCenter = [oInfo.lat, oInfo.lon];
+  }
+  focusPts.push(dadCenter);
+  const destLeg = d.active_leg || d.next_leg;
+  if (destLeg) {
+    const dstInfo = airportInfo(destLeg.dest);
+    focusPts.push([dstInfo.lat, dstInfo.lon]);
+  }
+  lastFocusCenter = dadCenter;
+  lastFocusPts = focusPts;
+  if (!hasFitBounds || force) {
     hasFitBounds = true;
-    fitHomeCentered(bounds, 38);
-    setTimeout(() => fitHomeCentered(lastBounds, 38), 100);
+    fitDadCentered(lastFocusCenter, lastFocusPts, 42);
+    setTimeout(() => fitDadCentered(lastFocusCenter, lastFocusPts, 42), 100);
   }
 }
 
