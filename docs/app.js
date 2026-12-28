@@ -1101,13 +1101,15 @@ let cityLookupTimer = null;
 let cityLookupSeq = 0;
 let lastResolvedCity = "";
 let tzManualOverride = false;
+let pendingLat = 33.6407;
+let pendingLon = -84.4277;
 
 function openSetup() {
   document.getElementById("cfgIcal").value = cfg.icalUrl || "";
   document.getElementById("cfgCity").value = cfg.homeCity || "";
   document.getElementById("cfgIata").value = cfg.homeIata || "ATL";
-  document.getElementById("cfgLat").value = cfg.homeLat ?? "";
-  document.getElementById("cfgLon").value = cfg.homeLon ?? "";
+  pendingLat = cfg.homeLat ?? 33.6407;
+  pendingLon = cfg.homeLon ?? -84.4277;
   document.getElementById("cfgTz").value = cfg.homeTz || "America/New_York";
   document.getElementById("setupMsg").textContent = "";
   lastResolvedCity = (cfg.homeCity || "").trim().toLowerCase();
@@ -1130,8 +1132,8 @@ function onHomeIataChange() {
   const cityEl = document.getElementById("cfgCity");
   if (!cityEl.value.trim()) {
     cityEl.value = ap.city;
-    document.getElementById("cfgLat").value = ap.lat.toFixed(4);
-    document.getElementById("cfgLon").value = ap.lon.toFixed(4);
+    pendingLat = Number(ap.lat.toFixed(4));
+    pendingLon = Number(ap.lon.toFixed(4));
     if (!tzManualOverride && ap.tz) document.getElementById("cfgTz").value = ap.tz;
     lastResolvedCity = ap.city.toLowerCase();
   }
@@ -1170,14 +1172,14 @@ async function syncHomeCityLocation(silent = false) {
     }
     if (!hit) hit = results[0];
     if (hit) {
-      if (hit.latitude != null) document.getElementById("cfgLat").value = Number(hit.latitude).toFixed(4);
-      if (hit.longitude != null) document.getElementById("cfgLon").value = Number(hit.longitude).toFixed(4);
+      if (hit.latitude != null) pendingLat = Number(Number(hit.latitude).toFixed(4));
+      if (hit.longitude != null) pendingLon = Number(Number(hit.longitude).toFixed(4));
       if (!tzManualOverride && hit.timezone) {
         document.getElementById("cfgTz").value = hit.timezone;
       }
       lastResolvedCity = key;
       if (!silent && hit.timezone) {
-        document.getElementById("setupMsg").textContent = `🕒 Time zone & coordinates linked to ${hit.name}${hit.admin1 ? ", " + hit.admin1 : ""} (${hit.timezone})`;
+        document.getElementById("setupMsg").textContent = `🕒 Linked to ${hit.name}${hit.admin1 ? ", " + hit.admin1 : ""} (${hit.timezone})`;
       }
       return;
     }
@@ -1187,8 +1189,8 @@ async function syncHomeCityLocation(silent = false) {
   if (seq !== cityLookupSeq) return;
   const apMatch = window.AIRPORTS && Object.values(window.AIRPORTS).find(a => a.city && a.city.toLowerCase() === key);
   if (apMatch) {
-    document.getElementById("cfgLat").value = apMatch.lat.toFixed(4);
-    document.getElementById("cfgLon").value = apMatch.lon.toFixed(4);
+    pendingLat = Number(apMatch.lat.toFixed(4));
+    pendingLon = Number(apMatch.lon.toFixed(4));
     if (!tzManualOverride && apMatch.tz) document.getElementById("cfgTz").value = apMatch.tz;
     lastResolvedCity = key;
   }
@@ -1198,12 +1200,11 @@ function autofillHomeFromGPS() {
   if (!navigator.geolocation) return;
   document.getElementById("setupMsg").textContent = "Finding your location...";
   navigator.geolocation.getCurrentPosition(async pos => {
-    const lat = pos.coords.latitude, lon = pos.coords.longitude;
-    document.getElementById("cfgLat").value = lat.toFixed(4);
-    document.getElementById("cfgLon").value = lon.toFixed(4);
+    pendingLat = Number(pos.coords.latitude.toFixed(4));
+    pendingLon = Number(pos.coords.longitude.toFixed(4));
     document.getElementById("cfgTz").value = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York";
     try {
-      const g = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=en`).then(r => r.json());
+      const g = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${pendingLat}&longitude=${pendingLon}&localityLanguage=en`).then(r => r.json());
       const c = (g.locality || g.city || "").trim();
       const sub = (g.principalSubdivisionCode || "").trim();
       if (c) {
@@ -1213,7 +1214,7 @@ function autofillHomeFromGPS() {
       }
     } catch {}
     document.getElementById("setupMsg").textContent = "Location filled in!";
-  }, () => { document.getElementById("setupMsg").textContent = "Could not read GPS — enter manually."; });
+  }, () => { document.getElementById("setupMsg").textContent = "Could not read GPS — enter your city manually."; });
 }
 
 async function saveSetup() {
@@ -1225,8 +1226,8 @@ async function saveSetup() {
     icalUrl,
     homeCity: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
     homeIata: (document.getElementById("cfgIata").value.trim() || "ATL").toUpperCase(),
-    homeLat: parseFloat(document.getElementById("cfgLat").value) || 33.6407,
-    homeLon: parseFloat(document.getElementById("cfgLon").value) || -84.4277,
+    homeLat: pendingLat || 33.6407,
+    homeLon: pendingLon || -84.4277,
     homeTz: document.getElementById("cfgTz").value.trim() || "America/New_York",
   };
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
@@ -1246,8 +1247,8 @@ async function copyShareLink() {
     u: icalUrl,
     c: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
     i: (document.getElementById("cfgIata").value.trim() || "ATL").toUpperCase(),
-    la: parseFloat(document.getElementById("cfgLat").value) || 33.6407,
-    lo: parseFloat(document.getElementById("cfgLon").value) || -84.4277,
+    la: pendingLat || 33.6407,
+    lo: pendingLon || -84.4277,
     tz: document.getElementById("cfgTz").value.trim() || "America/New_York",
   };
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
