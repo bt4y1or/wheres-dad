@@ -562,7 +562,18 @@
       <button class="setup-btn green" type="button" onclick="copyShareLink()">📋 Copy Family Link</button>
       <button class="setup-btn soft" type="button" onclick="document.getElementById('iosHelp').classList.toggle('hidden')">📲 Make it an App!</button>
       <button class="setup-btn soft" type="button" onclick="document.getElementById('appTutorial').classList.toggle('hidden')">📖 App Tutorial</button>
+      <button class="setup-btn soft" type="button" onclick="document.getElementById('privacyHelp').classList.toggle('hidden')">🛡️ Privacy</button>
       <button class="setup-btn soft" type="button" onclick="document.getElementById('revokeHelp').classList.toggle('hidden')">🔒 Revoke a Shared Link</button>
+    </div>
+    <div id="privacyHelp" class="hidden" style="margin-top:10px;background:#f0fdf4;border:2px solid #bbf7d0;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
+      <div style="font-weight:900;color:#166534;margin-bottom:6px;">🛡️ Privacy &amp; How Your Data Works</div>
+      <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+        <li><strong>Processed in Your Browser:</strong> Your iCloud crew schedule, trip legs, Explorer Passport stats, and map are parsed and calculated <strong>locally on your device</strong>. Our lightweight proxy only relays your calendar file and live ADS-B radar (to satisfy browser CORS rules) and never logs or saves them.</li>
+        <li><strong>Zero Personal Info on the Server:</strong> We <strong>never</strong> store your name, email, calendar URL, flight schedule, home city, or location on our server.</li>
+        <li><strong>What <em>Is</em> Stored (for Notes &amp; Waves):</strong> Only an anonymous one-way <strong>SHA-256 hash</strong> (irreversible), your <strong>end-to-end encrypted (AES-256-GCM)</strong> message ciphertext, timestamps / <em>Roger!</em> acknowledgements, and wave counts. Even looking directly at the database, messages are completely unreadable without your Family Link.</li>
+        <li><strong>How the Family Link Works:</strong> Tapping <strong>📋 Copy Family Link</strong> packs your settings and a random 256-bit encryption key into the <code>#cfg=…</code> portion of the URL. Browsers <strong>never</strong> send anything after <code>#</code> to any server—only the devices you text the link to can open it and decrypt your notes.</li>
+        <li><strong>Revoking Access Anytime:</strong> Toggle <strong>Public Calendar</strong> OFF (or OFF → ON) in Apple Calendar to immediately invalidate any old Family Link (see <em>🔒 Revoke a Shared Link</em>).</li>
+      </ul>
     </div>
     <div id="appTutorial" class="hidden" style="margin-top:10px;background:#f8fafc;border:2px solid #cbd5e1;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
       <div style="font-weight:900;color:#0c4a6e;margin-bottom:6px;">📖 Quick Tour of Where's My Pilot?</div>
