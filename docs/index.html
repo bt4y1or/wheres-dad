@@ -561,7 +561,20 @@
       <button class="setup-btn" type="button" onclick="saveSetup()">💾 Save & Launch</button>
       <button class="setup-btn green" type="button" onclick="copyShareLink()">📋 Copy Family Link</button>
       <button class="setup-btn soft" type="button" onclick="document.getElementById('iosHelp').classList.toggle('hidden')">📲 Make it an App!</button>
+      <button class="setup-btn soft" type="button" onclick="document.getElementById('appTutorial').classList.toggle('hidden')">📖 App Tutorial</button>
       <button class="setup-btn soft" type="button" onclick="document.getElementById('revokeHelp').classList.toggle('hidden')">🔒 Revoke a Shared Link</button>
+    </div>
+    <div id="appTutorial" class="hidden" style="margin-top:10px;background:#f8fafc;border:2px solid #cbd5e1;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
+      <div style="font-weight:900;color:#0c4a6e;margin-bottom:6px;">📖 Quick Tour of Where's My Pilot?</div>
+      <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+        <li><strong>1. One-Time Setup:</strong> Pick your personalized name (<em>My Pilot / Dad / Mom</em>), paste your published MiCrew iCloud link (see <em>❓ How to find my MiCrew calendar</em> above), enter your Home City &amp; Base Airport, and tap <strong>💾 Save &amp; Launch</strong>.</li>
+        <li><strong>2. Share with Family:</strong> Tap <strong>📋 Copy Family Link</strong> and text it to your spouse or kids. Opening the link auto-configures their device automatically—and they can tap <strong>📲 Make it an App!</strong> to put it on their Home Screen.</li>
+        <li><strong>3. Kids View (Default):</strong> Shows a live Day / Sunset / Starry Night sky matching the pilot's time zone, sleep indicator before report time, sleeps-until-home countdown, live weather comparison, and a <strong>5-second live radar map</strong> while flying or taxiing.</li>
+        <li><strong>4. Two-Way Messages &amp; Waves:</strong> Kids can tap <strong>👋 Wave</strong> for confetti, send messages to their pilot, and tap <strong>📻 Roger!</strong> to confirm they read a note—and the pilot can reply <strong>📻 Roger!</strong> back.</li>
+        <li><strong>5. Explorer Passport:</strong> Tap <strong>Cities</strong>, <strong>States</strong>, or <strong>International</strong> to browse flags and fun facts, and switch between <em>All Time</em> and <em>This Year</em>.</li>
+        <li><strong>6. Parent View:</strong> Switch to <strong>Parent View</strong> at the top for full trip legs, layover hotel details, FlightAware / FlightRadar24 links, wave counts, and encrypted notes.</li>
+        <li><strong>7. Privacy:</strong> Your calendar link stays on your devices (never saved on our server), all notes are end-to-end encrypted, and you can revoke any shared link anytime via <strong>🔒 Revoke a Shared Link</strong>.</li>
+      </ul>
     </div>
     <div id="revokeHelp" class="hidden" style="margin-top:10px;background:#fef2f2;border:2px solid #fecaca;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
       <div style="font-weight:900;color:#b91c1c;margin-bottom:6px;">🔒 How to Revoke a Shared Family Link</div>
