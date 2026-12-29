@@ -656,7 +656,7 @@ async function load(force = false) {
     let activeTrip = events.find(ev => ev.kind === "trip" && (ev.start_utc - 3600) <= nowSec && nowSec <= (ev.end_utc + 3600)) || null;
     let statusMode = "home", headline = `Home in ${shortCity(cfg.homeCity)}!`, subline = "Not currently on a trip.";
     let currentIata = cfg.homeIata, currentCity = cfg.homeCity, currentLat = cfg.homeLat, currentLon = cfg.homeLon, dadTz = cfg.homeTz;
-    let activeLeg = null, nextLeg = null, currentLayover = null, liveAdsb = null;
+    let activeLeg = null, nextLeg = null, currentLayover = null, liveAdsb = null, earlyArrivalLikely = false;
     let homeEta = "Home now", sleeps = 0;
 
     if (activeTrip && activeTrip.legs.length) {
@@ -692,8 +692,15 @@ async function load(force = false) {
               headline = `In Flight: ${leg.flight} (${leg.origin} → ${leg.dest})`;
               subline = `Live radar • Flying to ${leg.dest_city}`;
             } else {
-              headline = `Scheduled: ${leg.flight} (${leg.origin} → ${leg.dest})`;
-              subline = `Waiting for takeoff / live radar signal • Scheduled ${leg.dep_time_home} – ${leg.arr_time_home}`;
+              const schedFrac = (nowSec - leg.dep_utc) / Math.max(1, leg.arr_utc - leg.dep_utc);
+              earlyArrivalLikely = (schedFrac >= 0.7 || (leg.arr_utc - nowSec) <= 900);
+              if (earlyArrivalLikely) {
+                headline = `Arriving at ${leg.dest}: ${leg.flight}`;
+                subline = `Scheduled arrival ${leg.arr_time_home} • May have already landed early`;
+              } else {
+                headline = `Scheduled: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+                subline = `Waiting for takeoff / live radar signal • Scheduled ${leg.dep_time_home} – ${leg.arr_time_home}`;
+              }
             }
             break;
           }
@@ -814,7 +821,7 @@ async function load(force = false) {
       current_iata: currentIata, current_city: currentCity, current_lat: currentLat, current_lon: currentLon,
       dad_sky_phase: dadSkyPhase, dad_local_time: dadLocalTime, dad_sleeping: dadSleeping,
       active_leg: activeLeg, next_leg: nextLeg, current_layover: currentLayover, live_adsb: liveAdsb,
-      flight_progress: flightProgress,
+      early_arrival_likely: earlyArrivalLikely, flight_progress: flightProgress,
       weather_home: wHome, weather_dad: statusMode === "home" ? wHome : (wDad || wHome),
       dad_note: decDadNote,
       kid_note: decKidNote,
@@ -1011,6 +1018,10 @@ function renderAll(d, force) {
       emoji.textContent = "✈️☁️";
       head.textContent = `${P.subject} is flying to ${shortCity(d.active_leg.dest_city)}!`;
       sub.textContent = fp && fp.mins_left ? `Flight ${d.active_leg.flight} • About ${fp.mins_left} min left (live radar)!` : `Flight ${d.active_leg.flight} • Live on radar!`;
+    } else if (d.early_arrival_likely) {
+      emoji.textContent = "🛬✨";
+      head.textContent = `${P.subject} is arriving in ${shortCity(d.active_leg.dest_city)}!`;
+      sub.textContent = `Flight ${d.active_leg.flight} • Landing soon (or already at the gate!)`;
     } else {
       emoji.textContent = "🛫⏳";
       head.textContent = `${P.poss} flight to ${shortCity(d.active_leg.dest_city)} is getting ready!`;
