@@ -1556,6 +1556,7 @@ async function saveSetup() {
   if (!icalUrl) { document.getElementById("setupMsg").textContent = "Please paste your iCloud calendar URL."; return; }
   const curCity = document.getElementById("cfgCity").value.trim().toLowerCase();
   if (curCity && curCity !== lastResolvedCity) await syncHomeCityLocation(true);
+  const urlChanged = (cfg.icalUrl || "").trim().toLowerCase() !== icalUrl.toLowerCase();
   cfg = {
     icalUrl,
     homeCity: document.getElementById("cfgCity").value.trim() || "Atlanta, GA",
@@ -1563,7 +1564,7 @@ async function saveSetup() {
     homeLat: pendingLat || 33.6407,
     homeLon: pendingLon || -84.4277,
     homeTz: document.getElementById("cfgTz").value.trim() || "America/New_York",
-    noteKey: cfg.noteKey || generateNoteKey(),
+    noteKey: (!urlChanged && cfg.noteKey) ? cfg.noteKey : generateNoteKey(),
     persona: document.getElementById("cfgPersona").value || "pilot",
   };
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));

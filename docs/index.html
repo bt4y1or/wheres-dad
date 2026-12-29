@@ -561,6 +561,18 @@
       <button class="setup-btn" type="button" onclick="saveSetup()">💾 Save & Launch</button>
       <button class="setup-btn green" type="button" onclick="copyShareLink()">📋 Copy Family Link</button>
       <button class="setup-btn soft" type="button" onclick="document.getElementById('iosHelp').classList.toggle('hidden')">📲 Make it an App!</button>
+      <button class="setup-btn soft" type="button" onclick="document.getElementById('revokeHelp').classList.toggle('hidden')">🔒 Revoke a Shared Link</button>
+    </div>
+    <div id="revokeHelp" class="hidden" style="margin-top:10px;background:#fef2f2;border:2px solid #fecaca;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
+      <div style="font-weight:900;color:#b91c1c;margin-bottom:6px;">🔒 How to Revoke a Shared Family Link</div>
+      <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+        <li>Open <strong>Apple Calendar</strong> and tap the <strong>calendar icon</strong> (bottom-right on iPhone, top-left on iPad).</li>
+        <li>Tap the <strong>ⓘ</strong> button next to your <strong>MiCrew</strong> calendar under <strong>iCloud</strong>.</li>
+        <li>Turn <strong>Public Calendar</strong> <strong>OFF</strong>. Anyone with your old Family Link immediately loses access to your schedule.</li>
+        <li><em>(Optional)</em> If you still want to share with other family members, turn <strong>Public Calendar</strong> back <strong>ON</strong> — Apple generates a brand-new <code>webcal://</code> link.</li>
+        <li>Paste the new link into the box above, tap <strong>💾 Save &amp; Launch</strong>, and send the new <strong>📋 Copy Family Link</strong> only to people you want to have access.</li>
+      </ol>
+      <div style="margin-top:8px;font-size:0.76rem;color:#7f1d1d;">Switching to a new calendar link also creates a fresh encrypted message channel, so old links cannot see future notes, messages, or waves.</div>
     </div>
     <div id="iosHelp" class="hidden" style="margin-top:10px;background:#f0f9ff;border:2px solid #bae6fd;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
       <div style="font-weight:900;color:#0369a1;margin-bottom:6px;">📲 Make It Look &amp; Feel Like an App</div>
@@ -582,6 +594,6 @@
   </div>
 </div>
 
-<script src="./app.js?v=18"></script>
+<script src="./app.js?v=19"></script>
 </body>
 </html>
