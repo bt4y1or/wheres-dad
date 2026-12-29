@@ -1276,7 +1276,7 @@ function closeStateModal() { document.getElementById("stateModal").classList.rem
 let serverWaves = 0;
 let pendingWaves = 0;
 let waveFlushTimer = null;
-const WAVE_BATCH_DELAY_MS = 15 * 60 * 1000;
+const WAVE_BATCH_DELAY_MS = 10 * 1000; // 10s debounce: batches rapid taps into 1 D1 write without risking lost waves
 
 function renderWaveCount() {
   document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} ${getPersona().waveTo}! 💙` : "";
@@ -1289,11 +1289,13 @@ function flushWaves(useKeepalive = false) {
   pendingWaves = 0;
   const payload = JSON.stringify({ delta, tz: cfg.homeTz });
   const url = `${WORKER_URL}/wave?fid=${familyId}`;
+  kvCache.ts = 0;
   if (useKeepalive && navigator.sendBeacon) {
-    navigator.sendBeacon(url, new Blob([payload], { type: "application/json" }));
+    // text/plain is CORS-safelisted (no preflight), so Safari/Chrome reliably deliver it on tab close
+    navigator.sendBeacon(url, new Blob([payload], { type: "text/plain;charset=UTF-8" }));
     return;
   }
-  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: useKeepalive })
+  fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: payload, keepalive: useKeepalive })
     .then(r => r.ok ? r.json() : null)
     .then(w => {
       if (w && typeof w.count === "number") {
