@@ -574,6 +574,25 @@
         <li><strong>How the Family Link Works:</strong> Tapping <strong>📋 Copy Family Link</strong> packs your settings and a random 256-bit encryption key into the <code>#cfg=…</code> portion of the URL. Browsers <strong>never</strong> send anything after <code>#</code> to any server—only the devices you text the link to can open it and decrypt your notes.</li>
         <li><strong>Revoking Access Anytime:</strong> Toggle <strong>Public Calendar</strong> OFF (or OFF → ON) in Apple Calendar to immediately invalidate any old Family Link (see <em>🔒 Revoke a Shared Link</em>).</li>
       </ul>
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid #bbf7d0;">
+        <div style="font-weight:700;color:#166534;margin-bottom:6px;">Below is the only data saved to the server. It includes the encrypted messages between the pilot and the kid as well as the count of waves.</div>
+        <pre style="margin:0;background:#0f172a;color:#e2e8f0;padding:10px 12px;border-radius:10px;font-size:0.72rem;line-height:1.4;overflow-x:auto;">{
+  "dad_note": {
+    "text": "enc:v1:sarW9KpVNQdfo5rI.f-D3hUeqjxrCWzXCloG4hdU9",
+    "updated_at": "Dec 29, 3:01 PM",
+    "acked_at": "Dec 29, 3:01 PM"
+  },
+  "kid_note": {
+    "text": "enc:v1:5zwEUjXuArYLcwDX.xGmbtJ9jMMJO8X2mn4UP6kMd",
+    "updated_at": "Dec 29, 3:00 PM",
+    "acked_at": "Dec 29, 3:00 PM"
+  },
+  "waves": {
+    "count": 5,
+    "last_wave_at": "Dec 29, 3:17 PM"
+  }
+}</pre>
+      </div>
     </div>
     <div id="appTutorial" class="hidden" style="margin-top:10px;background:#f8fafc;border:2px solid #cbd5e1;border-radius:14px;padding:12px 14px;font-size:0.82rem;color:#0f172a;line-height:1.45;">
       <div style="font-weight:900;color:#0c4a6e;margin-bottom:6px;">📖 Quick Tour of Where's My Pilot?</div>
