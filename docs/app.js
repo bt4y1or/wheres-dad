@@ -48,6 +48,93 @@ function updatePilotFactsPool(events, activeLeg, nextLeg) {
 
 const MONTH_MAP = { JAN:0, FEB:1, MAR:2, APR:3, MAY:4, JUN:5, JUL:6, AUG:7, SEP:8, OCT:9, NOV:10, DEC:11 };
 
+const PILOT_PERSONAS = {
+  pilot: {
+    appTitle: "Where's My Pilot?",
+    subject: "Your pilot",
+    subjectLower: "your pilot",
+    poss: "Your pilot's",
+    possLower: "your pilot's",
+    nextSubj: "Next up: flying to",
+    nextTrip: "Next trip starts",
+    waveBtn: "👋 Wave to My Pilot!",
+    waveTo: "to your pilot",
+    noteFrom: "💬 Note from Your Pilot",
+    sendTo: "📻 Send a Message to Your Pilot",
+    whereIs: "Where My Pilot Is",
+    tripPlaces: "📍 Places on This Trip",
+    passport: "🏆 Pilot's Explorer Passport",
+    citiesTitle: "🏙️ Cities Visited",
+    statesTitle: "🇺🇸 States Visited",
+    parentIcon: "🧑‍✈️",
+    setupTitle: "✈️ Set Up Where's My Pilot?",
+    noIntl: (s) => `No international stamps yet${s} — stay tuned for the next overseas adventure! ✈️`,
+  },
+  dad: {
+    appTitle: "Where's Dad?",
+    subject: "Dad",
+    subjectLower: "Dad",
+    poss: "Dad's",
+    possLower: "Dad's",
+    nextSubj: "Next he flies to",
+    nextTrip: "His next trip starts",
+    waveBtn: "👋 Wave to Dad!",
+    waveTo: "to Dad",
+    noteFrom: "💬 Note from Dad",
+    sendTo: "📻 Send a Message to Dad",
+    whereIs: "Where Dad Is",
+    tripPlaces: "📍 Places on Dad's Trip",
+    passport: "🏆 Dad's Explorer Passport",
+    citiesTitle: "🏙️ Cities Dad Has Visited",
+    statesTitle: "🇺🇸 States Dad Has Visited",
+    parentIcon: "👨‍✈️",
+    setupTitle: "✈️ Set Up Where's Dad?",
+    noIntl: (s) => `No international stamps yet${s} — stay tuned for Dad's next overseas adventure! ✈️`,
+  },
+  mom: {
+    appTitle: "Where's Mom?",
+    subject: "Mom",
+    subjectLower: "Mom",
+    poss: "Mom's",
+    possLower: "Mom's",
+    nextSubj: "Next she flies to",
+    nextTrip: "Her next trip starts",
+    waveBtn: "👋 Wave to Mom!",
+    waveTo: "to Mom",
+    noteFrom: "💬 Note from Mom",
+    sendTo: "📻 Send a Message to Mom",
+    whereIs: "Where Mom Is",
+    tripPlaces: "📍 Places on Mom's Trip",
+    passport: "🏆 Mom's Explorer Passport",
+    citiesTitle: "🏙️ Cities Mom Has Visited",
+    statesTitle: "🇺🇸 States Mom Has Visited",
+    parentIcon: "👩‍✈️",
+    setupTitle: "✈️ Set Up Where's Mom?",
+    noIntl: (s) => `No international stamps yet${s} — stay tuned for Mom's next overseas adventure! ✈️`,
+  },
+};
+
+function getPersona() {
+  return PILOT_PERSONAS[cfg.persona] || PILOT_PERSONAS.pilot;
+}
+
+function applyPersona() {
+  const P = getPersona();
+  document.title = `✈️ ${P.appTitle}`;
+  const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+  setTxt("brandTitle", `✈️ ${P.appTitle}`);
+  setTxt("btnViewParent", `${P.parentIcon} Parent View`);
+  setTxt("dadNoteLbl", P.noteFrom);
+  setTxt("waveBtn", P.waveBtn);
+  setTxt("kidMsgTitle", P.sendTo);
+  setTxt("tripPlacesTitle", P.tripPlaces);
+  setTxt("passportTitle", P.passport);
+  setTxt("citiesTitle", P.citiesTitle);
+  setTxt("statesTitle", P.statesTitle);
+  setTxt("setupTitle", P.setupTitle);
+  document.querySelectorAll(".back-home-btn").forEach(b => { b.textContent = `⬅️ Back to ${P.appTitle}`; });
+}
+
 let cfg = {
   icalUrl: "",
   homeCity: "Atlanta, GA",
@@ -55,6 +142,7 @@ let cfg = {
   homeLat: 33.6407,
   homeLon: -84.4277,
   homeTz: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York",
+  persona: "pilot",
 };
 
 let currentView = "kids";
@@ -807,9 +895,10 @@ function renderPassport(d) {
       </button>`).join("");
 
     const cList = p.countries_detail || [];
+    const P = getPersona();
     document.getElementById("intlSub").textContent = cList.length
       ? `${cList.length} ${cList.length === 1 ? "country" : "countries"} (${p.intl_count} ${p.intl_count === 1 ? "city" : "cities"}) explored${scopeLbl} — tap any country!`
-      : `No international stamps yet${scopeLbl} — stay tuned for the next overseas adventure! ✈️`;
+      : P.noIntl(scopeLbl);
     document.getElementById("intlGrid").innerHTML = cList.map(co => `
       <button type="button" class="state-card" onclick="openCountryModal(${JSON.stringify(co.name).replace(/"/g, '&quot;')})">
         <div class="flag-wrap">${co.iso ? `<img src="https://flagcdn.com/w160/${co.iso}.png" alt="${co.name} flag" loading="lazy" onerror="this.parentElement.innerHTML='🌎'">` : "🌎"}</div>
@@ -820,11 +909,13 @@ function renderPassport(d) {
 }
 
 function renderAll(d, force) {
+  const P = getPersona();
+  applyPersona();
   // Sky theme
   document.body.classList.remove("sky-day", "sky-sunset", "sky-night");
   document.body.classList.add("sky-" + (d.dad_sky_phase || "day"));
   const skyLbl = d.dad_sky_phase === "night" ? "🌙 Nighttime" : (d.dad_sky_phase === "sunset" ? "🌅 Sunset" : "☀️ Daytime");
-  document.getElementById("dadClockPill").textContent = `${skyLbl} where your pilot is • ${d.dad_local_time}`;
+  document.getElementById("dadClockPill").textContent = `${skyLbl} where ${P.subjectLower} is • ${d.dad_local_time}`;
 
   // Waves sync (preserve unsent batched waves until 5-min flush)
   serverWaves = (d.waves && d.waves.count) || 0;
@@ -849,7 +940,7 @@ function renderAll(d, force) {
     } else {
       kidRogerBtn.textContent = "📻 Roger!";
       kidRogerBtn.classList.remove("acked");
-      kidAckLbl.textContent = "Tap Roger to let your pilot know you saw this!";
+      kidAckLbl.textContent = `Tap Roger to let ${P.subjectLower} know you saw this!`;
       parentPilotAck.textContent = `⏳ Posted ${d.dad_note.updated_at || ""} • Waiting for "Roger!"`;
       parentPilotAck.className = "p-ack";
     }
@@ -875,7 +966,7 @@ function renderAll(d, force) {
     pKidTs.textContent = d.kid_note.updated_at ? `Sent ${d.kid_note.updated_at}` : "";
     pKidRogerRow.classList.remove("hidden");
     if (d.kid_note.acked_at) {
-      kidStatusEl.textContent = `✅ Your pilot replied "Roger!" (${d.kid_note.acked_at})`;
+      kidStatusEl.textContent = `✅ ${P.subject} replied "Roger!" (${d.kid_note.acked_at})`;
       kidStatusEl.style.color = "#15803d";
       pKidRogerBtn.textContent = "✅ Roger Sent!";
       pKidRogerBtn.classList.add("acked");
@@ -903,19 +994,19 @@ function renderAll(d, force) {
     const fp = d.flight_progress;
     if (fp && fp.phase === "taxi_out") {
       emoji.textContent = "🛫";
-      head.textContent = `Your pilot is taxiing at ${shortCity(d.active_leg.origin_city)}!`;
+      head.textContent = `${P.subject} is taxiing at ${shortCity(d.active_leg.origin_city)}!`;
       sub.textContent = `Flight ${d.active_leg.flight} to ${shortCity(d.active_leg.dest_city)} • Waiting for takeoff!`;
     } else if (fp && fp.phase === "taxi_in") {
       emoji.textContent = "🛬";
-      head.textContent = `Your pilot just landed in ${shortCity(d.active_leg.dest_city)}!`;
+      head.textContent = `${P.subject} just landed in ${shortCity(d.active_leg.dest_city)}!`;
       sub.textContent = `Flight ${d.active_leg.flight} • Taxiing to the gate!`;
     } else if (d.live_adsb) {
       emoji.textContent = "✈️☁️";
-      head.textContent = `Your pilot is flying to ${shortCity(d.active_leg.dest_city)}!`;
+      head.textContent = `${P.subject} is flying to ${shortCity(d.active_leg.dest_city)}!`;
       sub.textContent = fp && fp.mins_left ? `Flight ${d.active_leg.flight} • About ${fp.mins_left} min left (live radar)!` : `Flight ${d.active_leg.flight} • Live on radar!`;
     } else {
       emoji.textContent = "🛫⏳";
-      head.textContent = `Your pilot's flight to ${shortCity(d.active_leg.dest_city)} is getting ready!`;
+      head.textContent = `${P.poss} flight to ${shortCity(d.active_leg.dest_city)} is getting ready!`;
       sub.textContent = `Flight ${d.active_leg.flight} • Waiting for takeoff / live radar signal…`;
     }
     if (d.live_adsb && !d.live_adsb.on_ground && (d.live_adsb.alt_ft || d.live_adsb.gs_kt)) {
@@ -943,16 +1034,16 @@ function renderAll(d, force) {
     stats.classList.add("hidden"); prog.style.display = "none";
     if (d.status_mode === "layover") {
       emoji.textContent = d.dad_sleeping ? "🌙😴" : "🏨🧳";
-      head.textContent = d.dad_sleeping ? `Shh... your pilot is sleeping in ${shortCity(d.current_city)}!` : `Your pilot is resting in ${shortCity(d.current_city)}!`;
-      sub.textContent = d.next_leg ? `Next up: flying to ${shortCity(d.next_leg.dest_city)} (${d.next_leg.dep_home})!` : "Taking a break before heading home!";
+      head.textContent = d.dad_sleeping ? `Shh... ${P.subjectLower} is sleeping in ${shortCity(d.current_city)}!` : `${P.subject} is resting in ${shortCity(d.current_city)}!`;
+      sub.textContent = d.next_leg ? `${P.nextSubj} ${shortCity(d.next_leg.dest_city)} (${d.next_leg.dep_home})!` : "Taking a break before heading home!";
     } else if (d.status_mode === "airport") {
       emoji.textContent = "🛫🧳";
-      head.textContent = `Your pilot is at the airport in ${shortCity(d.current_city)}!`;
+      head.textContent = `${P.subject} is at the airport in ${shortCity(d.current_city)}!`;
       sub.textContent = d.next_leg ? `Getting ready to fly to ${shortCity(d.next_leg.dest_city)} at ${d.next_leg.dep_time_home}!` : "Getting the plane ready!";
     } else {
       emoji.textContent = "🏡💙";
-      head.textContent = "Your pilot is HOME!";
-      sub.textContent = d.next_leg ? `Next trip starts ${d.next_leg.dep_home} to ${shortCity(d.next_leg.dest_city)}.` : "No trips coming up right now!";
+      head.textContent = `${P.subject} is HOME!`;
+      sub.textContent = d.next_leg ? `${P.nextTrip} ${d.next_leg.dep_home} to ${shortCity(d.next_leg.dest_city)}.` : "No trips coming up right now!";
     }
   }
 
@@ -961,8 +1052,8 @@ function renderAll(d, force) {
   else {
     sp.classList.remove("hidden");
     const eta = d.home_eta.split("(")[0].trim();
-    sp.textContent = d.sleeps_until_home === 0 ? `🎉 Your pilot comes home TODAY! (${eta})` :
-      (d.sleeps_until_home === 1 ? `🌙 Just 1 sleep until your pilot's home! (${eta})` : `🌙 ${d.sleeps_until_home} sleeps until your pilot's home! (${eta})`);
+    sp.textContent = d.sleeps_until_home === 0 ? `🎉 ${P.subject} comes home TODAY! (${eta})` :
+      (d.sleeps_until_home === 1 ? `🌙 Just 1 sleep until ${P.possLower} home! (${eta})` : `🌙 ${d.sleeps_until_home} sleeps until ${P.possLower} home! (${eta})`);
   }
 
   // Weather
@@ -970,7 +1061,7 @@ function renderAll(d, force) {
   if (d.weather_dad && (deviceWeather || d.weather_home)) {
     document.getElementById("weatherGrid").classList.remove("hidden");
     document.getElementById("wDadEmoji").textContent = d.weather_dad.emoji;
-    document.getElementById("wDadCity").textContent = d.status_mode === "home" ? "Where My Pilot Is (Home)" : `Where My Pilot Is (${shortCity(d.current_city)})`;
+    document.getElementById("wDadCity").textContent = d.status_mode === "home" ? `${P.whereIs} (Home)` : `${P.whereIs} (${shortCity(d.current_city)})`;
     document.getElementById("wDadTemp").textContent = `${d.weather_dad.temp_f}°F`;
     document.getElementById("wDadDesc").textContent = d.weather_dad.desc;
     applyHereWeather();
@@ -1181,7 +1272,7 @@ let waveFlushTimer = null;
 const WAVE_BATCH_DELAY_MS = 15 * 60 * 1000;
 
 function renderWaveCount() {
-  document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} to your pilot! 💙` : "";
+  document.getElementById("waveCount").textContent = waves > 0 ? `Sent ${waves} wave${waves === 1 ? "" : "s"} ${getPersona().waveTo}! 💙` : "";
 }
 
 function flushWaves(useKeepalive = false) {
@@ -1347,6 +1438,7 @@ let pendingLat = 33.6407;
 let pendingLon = -84.4277;
 
 function openSetup() {
+  document.getElementById("cfgPersona").value = cfg.persona || "pilot";
   document.getElementById("cfgIcal").value = cfg.icalUrl || "";
   document.getElementById("cfgCity").value = cfg.homeCity || "";
   document.getElementById("cfgIata").value = cfg.homeIata || "ATL";
@@ -1472,8 +1564,10 @@ async function saveSetup() {
     homeLon: pendingLon || -84.4277,
     homeTz: document.getElementById("cfgTz").value.trim() || "America/New_York",
     noteKey: cfg.noteKey || generateNoteKey(),
+    persona: document.getElementById("cfgPersona").value || "pilot",
   };
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+  applyPersona();
   familyId = await computeFamilyId(cfg.icalUrl);
   icsCache = { ts: 0, events: [] };
   kvCache = { ts: 0, fid: null, data: null };
@@ -1499,6 +1593,7 @@ async function copyShareLink(fromTopbar = false) {
       lo: cfg.homeLon || -84.4277,
       tz: cfg.homeTz || "America/New_York",
       k: noteKey,
+      p: cfg.persona || "pilot",
     };
   } else {
     const icalUrl = document.getElementById("cfgIcal").value.trim();
@@ -1513,6 +1608,7 @@ async function copyShareLink(fromTopbar = false) {
       lo: pendingLon || -84.4277,
       tz: document.getElementById("cfgTz").value.trim() || "America/New_York",
       k: noteKey,
+      p: document.getElementById("cfgPersona").value || "pilot",
     };
   }
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1541,7 +1637,7 @@ async function copyShareLink(fromTopbar = false) {
       const b64 = hashMatch[1].replace(/-/g, "+").replace(/_/g, "/");
       const obj = JSON.parse(decodeURIComponent(escape(atob(b64))));
       if (obj.u) {
-        cfg = { icalUrl: obj.u, homeCity: obj.c || "Atlanta, GA", homeIata: obj.i || "ATL", homeLat: obj.la || 33.6407, homeLon: obj.lo || -84.4277, homeTz: obj.tz || "America/New_York", noteKey: obj.k || generateNoteKey() };
+        cfg = { icalUrl: obj.u, homeCity: obj.c || "Atlanta, GA", homeIata: obj.i || "ATL", homeLat: obj.la || 33.6407, homeLon: obj.lo || -84.4277, homeTz: obj.tz || "America/New_York", noteKey: obj.k || generateNoteKey(), persona: obj.p || "pilot" };
         localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
         history.replaceState(null, "", location.pathname);
       }
@@ -1552,9 +1648,11 @@ async function copyShareLink(fromTopbar = false) {
       if (saved && saved.icalUrl) {
         cfg = saved;
         if (!cfg.noteKey) { cfg.noteKey = generateNoteKey(); localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); }
+        if (!cfg.persona) cfg.persona = "pilot";
       }
     } catch {}
   }
+  applyPersona();
   if (cfg.icalUrl) {
     familyId = await computeFamilyId(cfg.icalUrl);
     load(false);
