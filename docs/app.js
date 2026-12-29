@@ -324,9 +324,9 @@ function parseTripDescription(desc, startUtc) {
       continue;
     }
 
-    const mLeg = ln.match(/^([A-Z]{2}\d+)\s+([A-Z]{3})-([A-Z]{3})\s+(\d{2}):(\d{2})-(\d{2}):(\d{2})(?:\s+(\S+))?/);
+    const mLeg = ln.match(/^(D\s+)?([A-Z]{2}\d+)\s+([A-Z]{3})-([A-Z]{3})\s+(\d{2}):(\d{2})-(\d{2}):(\d{2})(?:\s+(\S+))?/);
     if (mLeg) {
-      const [, flt, org, dst, dh, dm, ah, am, acft] = mLeg;
+      const [, dhFlag, flt, org, dst, dh, dm, ah, am, acft] = mLeg;
       const oInfo = airportInfo(org), dInfo = airportInfo(dst);
       const depUtc = zonedToUtcSec(curY, curM0, curD, +dh, +dm, oInfo.tz);
       let arrUtc = zonedToUtcSec(curY, curM0, curD, +ah, +am, dInfo.tz);
@@ -343,7 +343,7 @@ function parseTripDescription(desc, startUtc) {
       const callsign = (icaoMap[prefix] || prefix) + num;
 
       legs.push({
-        flight: flt, callsign, origin: org, origin_city: oInfo.city,
+        flight: dhFlag ? `DH ${flt}` : flt, callsign, deadhead: Boolean(dhFlag), origin: org, origin_city: oInfo.city,
         dest: dst, dest_city: dInfo.city, aircraft: acft || "",
         report_utc: reportUtc, report_local: reportLocal,
         dep_utc: depUtc, arr_utc: arrUtc,
@@ -362,7 +362,7 @@ function parseTripDescription(desc, startUtc) {
     if (mLay) {
       const [, dur, iata] = mLay;
       let hotel = "", phone = "";
-      if (i + 1 < lines.length && !/^(Rpt-|[A-Z]{2}\d+|LAYOVER|TOTALS)/.test(lines[i+1])) {
+      if (i + 1 < lines.length && !/^(Rpt-|(?:D\s+)?[A-Z]{2}\d+|LAYOVER|TOTALS)/.test(lines[i+1])) {
         const hline = lines[++i];
         const pm = hline.match(/(\d{3}[-.\s]\d{3}[-.\s]\d{4})/);
         if (pm) { phone = pm[1]; hotel = hline.slice(0, pm.index).replace(/[:\s]+$/, ""); }
@@ -384,9 +384,16 @@ function parseIcs(rawText) {
       const m = body.match(new RegExp(`^${name}(?:;[^:]*)?:(.*)$`, "m"));
       return m ? m[1].trim() : "";
     };
+    const getFieldTz = name => {
+      const m = body.match(new RegExp(`^${name}(;[^:]*)?:(.*)$`, "m"));
+      if (!m) return { val: "", tz: cfg.homeTz };
+      const tzM = (m[1] || "").match(/TZID=([^;:]+)/i);
+      return { val: m[2].trim(), tz: tzM ? tzM[1].trim() : cfg.homeTz };
+    };
     const summary = getField("SUMMARY").replace(/\\,/g, ",");
-    const dtstart = parseIcsDate(getField("DTSTART"), cfg.homeTz);
-    const dtend = parseIcsDate(getField("DTEND"), cfg.homeTz) || dtstart;
+    const sRaw = getFieldTz("DTSTART"), eRaw = getFieldTz("DTEND");
+    const dtstart = parseIcsDate(sRaw.val, sRaw.tz);
+    const dtend = parseIcsDate(eRaw.val, eRaw.tz) || dtstart;
     if (!dtstart) continue;
     const desc = getField("DESCRIPTION");
     const { legs, layovers } = parseTripDescription(desc, dtstart);
