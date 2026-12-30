@@ -727,14 +727,15 @@ async function load(force = false) {
           const info = airportInfo(doneLeg.dest);
           currentIata = doneLeg.dest; currentCity = info.city; currentLat = info.lat; currentLon = info.lon; dadTz = info.tz;
           const lay = activeTrip.layovers.find(l => l.after_leg_index === lastDone);
-          if (lay) {
+          const rptUtc = nextLeg ? (nextLeg.report_utc || (nextLeg.dep_utc - 3600)) : null;
+          if (lay && (!rptUtc || nowSec < rptUtc)) {
             statusMode = "layover"; currentLayover = lay;
             headline = `On Layover in ${info.city} (${currentIata})`;
             subline = `${lay.duration} layover${nextLeg ? ` • Next: ${nextLeg.flight} (${nextLeg.origin}→${nextLeg.dest}) ${nextLeg.dep_home}` : ""}`;
           } else {
             statusMode = "airport";
             headline = `At Airport in ${info.city} (${currentIata})`;
-            subline = nextLeg ? `Between legs • Next: ${nextLeg.flight} to ${nextLeg.dest_city} at ${nextLeg.dep_time_home}` : "Between legs";
+            subline = nextLeg ? `${lay ? "Reported for duty" : "Between legs"} • Next: ${nextLeg.flight} to ${nextLeg.dest_city} at ${nextLeg.dep_time_home}` : "Between legs";
           }
         }
       }
