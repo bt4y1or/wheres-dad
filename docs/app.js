@@ -402,7 +402,7 @@ function parseIcs(rawText) {
     if (legs.length) kind = "trip";
     else if (/golden/i.test(summary)) kind = "golden";
     else if (/off|x-day/i.test(summary)) kind = "off";
-    else if (/res|lc|sc|reserve/i.test(summary)) kind = "reserve";
+    else if (/\b(?:res|lc|sc|reserve)\b/i.test(summary)) kind = "reserve";
     else if (/vac/i.test(summary)) kind = "vacation";
     const startUtc = legs.length ? Math.min(dtstart, legs[0].dep_utc - 3600) : dtstart;
     const endUtc = legs.length ? Math.max(dtend, legs[legs.length-1].arr_utc + 1800) : dtend;
