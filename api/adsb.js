@@ -25,7 +25,7 @@ module.exports = async (req, res) => {
       if (r.ok) {
         const d = await r.json();
         if (d && Array.isArray(d.ac) && d.ac.length > 0) {
-          res.setHeader("Cache-Control", "s-maxage=4, stale-while-revalidate=4");
+          res.setHeader("Cache-Control", "s-maxage=8, stale-while-revalidate=8");
           return res.status(200).json({
             ac: d.ac,
             source: u.includes("adsb.lol") ? "adsb.lol" : "adsb.fi",
@@ -36,6 +36,6 @@ module.exports = async (req, res) => {
     } catch {}
   }
 
-  res.setHeader("Cache-Control", "s-maxage=4");
+  res.setHeader("Cache-Control", "s-maxage=8");
   return res.status(200).json({ ac: [], source: "none", proxy: "vercel" });
 };

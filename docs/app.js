@@ -163,7 +163,43 @@ let lastFocusCenter = null;
 let lastFocusPts = [];
 let lastFocusZoom = null;
 let isFlying = false;
+let pollIntervalMs = 60000;
 let pollTimer = null;
+let planeMarker = null;
+let glideTimer = null;
+let glideState = null;
+
+function stepLatLon(lat, lon, headingDeg, gsKt, dtSec) {
+  const distKm = (gsKt * 1.852 / 3600) * dtSec;
+  const rad = headingDeg * Math.PI / 180;
+  const dLat = (distKm * Math.cos(rad)) / 111.32;
+  const dLon = (distKm * Math.sin(rad)) / (111.32 * Math.max(0.1, Math.cos(lat * Math.PI / 180)));
+  return [lat + dLat, lon + dLon];
+}
+
+function stopPlaneGlide() {
+  if (glideTimer) { clearInterval(glideTimer); glideTimer = null; }
+  glideState = null;
+}
+
+function startPlaneGlide(marker, lat, lon, heading, gsKt, destInfo) {
+  stopPlaneGlide();
+  if (!marker || heading == null || !gsKt || gsKt < 80) return;
+  const initDistD = destInfo ? haversineMiles(lat, lon, destInfo.lat, destInfo.lon) : null;
+  glideState = { marker, lat, lon, heading, gsKt, tsMs: Date.now(), destInfo, lastDistD: initDistD };
+  glideTimer = setInterval(() => {
+    if (document.hidden || !glideState || !glideState.marker) return;
+    const dtSec = Math.min(25, (Date.now() - glideState.tsMs) / 1000);
+    if (dtSec <= 0) return;
+    const [nLat, nLon] = stepLatLon(glideState.lat, glideState.lon, glideState.heading, glideState.gsKt, dtSec);
+    if (glideState.destInfo) {
+      const dNow = haversineMiles(nLat, nLon, glideState.destInfo.lat, glideState.destInfo.lon);
+      if (dNow > glideState.lastDistD + 0.5 && glideState.lastDistD < 15) return;
+      glideState.lastDistD = dNow;
+    }
+    glideState.marker.setLatLng([nLat, nLon]);
+  }, 250);
+}
 
 // Twinkling stars
 (() => {
@@ -852,6 +888,17 @@ async function load(force = false) {
 
     updatePilotFactsPool(events, activeLeg, nextLeg);
     isFlying = (statusMode === "inflight");
+    if (statusMode !== "inflight") {
+      pollIntervalMs = 60000;
+    } else if (liveAdsb && activeLeg) {
+      const oInfo = airportInfo(activeLeg.origin), dInfo = airportInfo(activeLeg.dest);
+      const distO = haversineMiles(liveAdsb.lat, liveAdsb.lon, oInfo.lat, oInfo.lon);
+      const distD = haversineMiles(liveAdsb.lat, liveAdsb.lon, dInfo.lat, dInfo.lon);
+      const nearAirportOrLow = liveAdsb.on_ground || (liveAdsb.alt_ft != null && liveAdsb.alt_ft < 10000) || distO <= 30 || distD <= 30;
+      pollIntervalMs = nearAirportOrLow ? 5000 : 15000;
+    } else {
+      pollIntervalMs = 15000;
+    }
     renderAll(lastData, force);
   } catch (e) {
     document.getElementById("bigHeadline").textContent = "Oops! Could not load schedule";
@@ -1168,11 +1215,13 @@ function renderAll(d, force) {
       <div><strong>${u.summary}</strong><div class="leg-meta">${u.start_str}${u.end_str !== u.start_str ? " – " + u.end_str : ""}${u.leg_count ? " • " + u.leg_count + " legs" : ""}</div></div>
       <div class="leg-meta">${u.kind.toUpperCase()}</div>
     </div>`).join("") || '<div class="leg-meta">Nothing scheduled.</div>';
-  document.getElementById("pFooter").textContent = `Updated ${d.updated_at} • Auto-refreshes every 5s in flight (30s on ground) • Live ADS-B via adsb.lol`;
+  document.getElementById("pFooter").textContent = `Updated ${d.updated_at} • Auto-refreshes every 5s near airports / 15s in cruise (60s on ground) • Live ADS-B via adsb.lol / adsb.fi`;
 
   // Map
   const mapWrap = document.getElementById("mapWrap");
   mapWrap.classList.remove("hidden");
+  stopPlaneGlide();
+  planeMarker = null;
   layerGroup.clearLayers();
   const bounds = [];
   const drawn = new Set();
@@ -1213,9 +1262,12 @@ function renderAll(d, force) {
       html: planeSvg,
       iconSize: [32, 32], iconAnchor: [16, 16]
     });
-    L.marker([d.live_adsb.lat, d.live_adsb.lon], { icon: planeIcon })
+    planeMarker = L.marker([d.live_adsb.lat, d.live_adsb.lon], { icon: planeIcon })
       .bindPopup(`<strong>${d.live_adsb.callsign} (LIVE)</strong><br>${d.live_adsb.on_ground ? "On ground" : `Alt: ${d.live_adsb.alt_ft != null ? Number(d.live_adsb.alt_ft).toLocaleString() + " ft" : "?"}`}<br>Speed: ${d.live_adsb.gs_kt != null ? Math.round(d.live_adsb.gs_kt) + " kts" : "?"}${heading != null ? `<br>Heading: ${rot}°` : ""}`)
       .addTo(layerGroup);
+    if (!d.live_adsb.on_ground) {
+      startPlaneGlide(planeMarker, d.live_adsb.lat, d.live_adsb.lon, heading, d.live_adsb.gs_kt, d.active_leg ? airportInfo(d.active_leg.dest) : null);
+    }
     bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
   }
   // Map framing:
@@ -1352,6 +1404,7 @@ window.addEventListener("pagehide", () => flushWaves(true));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
     flushWaves(true);
+    stopPlaneGlide();
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   } else if (cfg.icalUrl) {
     if ((Date.now() - kvCache.ts) > 30000) kvCache.ts = 0;
@@ -1452,7 +1505,7 @@ function refreshDeviceWeather(force) {
 function schedulePoll() {
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   if (document.hidden) return;
-  pollTimer = setTimeout(() => { load(false); refreshDeviceWeather(false); }, isFlying ? 5000 : 60000);
+  pollTimer = setTimeout(() => { load(false); refreshDeviceWeather(false); }, pollIntervalMs);
 }
 
 // Setup & Shareable Family Link (#cfg=...)
