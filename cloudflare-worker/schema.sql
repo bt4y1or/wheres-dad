@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS families (
+  fid TEXT PRIMARY KEY,
+  state TEXT NOT NULL
+);
