@@ -134,6 +134,7 @@ function applyPersona() {
   setTxt("statesTitle", P.statesTitle);
   setTxt("setupTitle", P.setupTitle);
   document.querySelectorAll(".back-home-btn").forEach(b => { b.textContent = `⬅️ Back to ${P.appTitle}`; });
+  showFact();
 }
 
 let cfg = {
@@ -268,7 +269,20 @@ function toggleFullscreen() {
   }, 120);
 }
 
-function showFact() { if (!activeFacts.length) return; document.getElementById("funFactText").textContent = "⭐ Fun Pilot Fact: " + activeFacts[factIdx % activeFacts.length]; }
+function personalizeFact(text) {
+  const key = (cfg && cfg.persona) || "pilot";
+  if (key === "dad") return text;
+  if (key === "mom") {
+    return text.replace(/\bDad's\b/g, "Mom's").replace(/\bDad\b/g, "Mom").replace(/\bhis\b/g, "her");
+  }
+  return text
+    .replace(/^([^\w]*)\bDad's\b/, "$1Your pilot's")
+    .replace(/^([^\w]*)\bDad\b/, "$1Your pilot")
+    .replace(/\bDad's\b/g, "your pilot's")
+    .replace(/\bDad\b/g, "your pilot")
+    .replace(/\bhis\b/g, "their");
+}
+function showFact() { if (!activeFacts.length) return; document.getElementById("funFactText").textContent = "⭐ Fun Pilot Fact: " + personalizeFact(activeFacts[factIdx % activeFacts.length]); }
 function nextFact() { if (!activeFacts.length) return; factIdx = (factIdx + 1) % activeFacts.length; showFact(); }
 showFact();
 
