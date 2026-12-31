@@ -1654,6 +1654,29 @@ function autofillHomeFromGPS() {
   }, () => { document.getElementById("setupMsg").textContent = "Could not read GPS — enter your city manually."; });
 }
 
+function buildCfgHash(c) {
+  if (!c || !c.icalUrl) return "";
+  const payload = {
+    u: c.icalUrl,
+    c: c.homeCity || "Atlanta, GA",
+    i: (c.homeIata || "ATL").toUpperCase(),
+    la: c.homeLat || 33.6407,
+    lo: c.homeLon || -84.4277,
+    tz: c.homeTz || "America/New_York",
+    k: c.noteKey || ensureNoteKey(),
+    p: c.persona || "pilot",
+  };
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `#cfg=${b64}`;
+}
+
+function syncCfgHash() {
+  const h = buildCfgHash(cfg);
+  if (h && location.hash !== h) {
+    try { history.replaceState(null, "", `${location.pathname}${h}`); } catch {}
+  }
+}
+
 async function saveSetup() {
   const icalUrl = document.getElementById("cfgIcal").value.trim();
   if (!icalUrl) { document.getElementById("setupMsg").textContent = "Please paste your iCloud calendar URL."; return; }
@@ -1671,6 +1694,7 @@ async function saveSetup() {
     persona: document.getElementById("cfgPersona").value || "pilot",
   };
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+  syncCfgHash();
   applyPersona();
   familyId = await computeFamilyId(cfg.icalUrl);
   icsCache = { ts: 0, events: [] };
@@ -1743,7 +1767,7 @@ async function copyShareLink(fromTopbar = false) {
       if (obj.u) {
         cfg = { icalUrl: obj.u, homeCity: obj.c || "Atlanta, GA", homeIata: obj.i || "ATL", homeLat: obj.la || 33.6407, homeLon: obj.lo || -84.4277, homeTz: obj.tz || "America/New_York", noteKey: obj.k || generateNoteKey(), persona: obj.p || "pilot" };
         localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
-        history.replaceState(null, "", location.pathname);
+        syncCfgHash();
       }
     } catch {}
   } else {
@@ -1753,6 +1777,7 @@ async function copyShareLink(fromTopbar = false) {
         cfg = saved;
         if (!cfg.noteKey) { cfg.noteKey = generateNoteKey(); localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); }
         if (!cfg.persona) cfg.persona = "pilot";
+        syncCfgHash();
       }
     } catch {}
   }
