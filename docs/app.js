@@ -12,7 +12,7 @@ function detectAircraftFamily(code) {
   if (!c) return null;
   if (/^(B?717|712)/.test(c)) return "717";
   if (/^(A?22[013]|BCS[13])/.test(c)) return "220";
-  if (/^(A?319|A?320|A?321|32[NQ])/.test(c)) return "320";
+  if (/^(A?319|A?32[A-Z0-9]|3N[A-Z0-9])/.test(c)) return "320";
   if (/^(B?73[789]|73[HJR])/.test(c)) return "737";
   if (/^(B?75[237]|75[DGHSY])/.test(c)) return "757";
   if (/^(B?76[347]|76[DKLZ])/.test(c)) return "767";
