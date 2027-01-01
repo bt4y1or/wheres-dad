@@ -220,7 +220,7 @@ function startPlaneGlide(marker, lat, lon, heading, gsKt, destInfo) {
 })();
 
 // Leaflet map setup (zero API keys: OSM Standard + Esri Satellite)
-let map = L.map("map", { zoomControl: true }).setView([35.5, -84.5], 5);
+let map = L.map("map", { zoomControl: true, minZoom: 2 }).setView([35.5, -84.5], 5);
 const TILE_LAYERS = {
   standard: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "&copy; OpenStreetMap" }),
   satellite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, attribution: "&copy; Esri World Imagery" }),
@@ -330,11 +330,25 @@ function greatCirclePoint(lat1, lon1, lat2, lon2, f) {
   return [toDeg(Math.atan2(z, Math.sqrt(x * x + y * y))), toDeg(Math.atan2(y, x))];
 }
 
+function unwrapLon(lon, refLon) {
+  let l = lon;
+  while (l - refLon > 180) l -= 360;
+  while (l - refLon < -180) l += 360;
+  return l;
+}
+
 function greatCircleArc(lat1, lon1, lat2, lon2, steps = 32) {
   const dist = haversineMiles(lat1, lon1, lat2, lon2);
-  if (dist < 1000) return [[lat1, lon1], [lat2, lon2]];
+  const uLon2 = unwrapLon(lon2, lon1);
+  if (dist < 1000) return [[lat1, lon1], [lat2, uLon2]];
   const pts = [];
-  for (let i = 0; i <= steps; i++) pts.push(greatCirclePoint(lat1, lon1, lat2, lon2, i / steps));
+  let prevLon = lon1;
+  for (let i = 0; i <= steps; i++) {
+    const [la, lo] = greatCirclePoint(lat1, lon1, lat2, lon2, i / steps);
+    const uLo = unwrapLon(lo, prevLon);
+    pts.push([la, uLo]);
+    prevLon = uLo;
+  }
   return pts;
 }
 
@@ -1534,6 +1548,10 @@ function renderAll(d, force) {
   layerGroup.clearLayers();
   const bounds = [];
   const drawn = new Set();
+  const mapRefLon = (d.active_leg && d.active_leg.origin !== "LIVE")
+    ? airportInfo(d.active_leg.origin).lon
+    : (d.live_adsb && d.live_adsb.lon != null ? d.live_adsb.lon : cfg.homeLon);
+
   if (d.map_trip) {
     const nowSec = Math.floor(Date.now() / 1000);
     for (const l of d.map_trip.legs) {
@@ -1541,28 +1559,30 @@ function renderAll(d, force) {
       const dst = airportInfo(l.dest);
       const isAct = d.active_leg && d.active_leg.flight === l.flight && d.active_leg.dep_utc === l.dep_utc;
       const isDone = l.arr_utc < nowSec;
+      const oLon = o ? unwrapLon(o.lon, mapRefLon) : null;
+      const dLon = unwrapLon(dst.lon, oLon != null ? oLon : mapRefLon);
       if (o) {
-        const arcPts = greatCircleArc(o.lat, o.lon, dst.lat, dst.lon, 32);
+        const arcPts = greatCircleArc(o.lat, oLon, dst.lat, dst.lon, 32);
         L.polyline(arcPts, {
           color: isAct ? "#0284c7" : (isDone ? "#16a34a" : "#f97316"),
           weight: isAct ? 5 : 3.5, dashArray: isDone ? null : "8,8", opacity: 0.9
         }).addTo(layerGroup);
-        bounds.push([o.lat, o.lon], [dst.lat, dst.lon]);
+        for (const p of arcPts) bounds.push(p);
       } else {
-        bounds.push([dst.lat, dst.lon]);
+        bounds.push([dst.lat, dLon]);
       }
-      for (const [code, info] of [[l.origin, o], [l.dest, dst]]) {
+      for (const [code, info, uLon] of [[l.origin, o, oLon], [l.dest, dst, dLon]]) {
         if (!info || code === "LIVE" || drawn.has(code)) continue;
         drawn.add(code);
-        L.circleMarker([info.lat, info.lon], { radius: 7, color: "#fff", weight: 2, fillColor: code === d.current_iata ? "#f59e0b" : "#0284c7", fillOpacity: 1 })
+        L.circleMarker([info.lat, uLon], { radius: 7, color: "#fff", weight: 2, fillColor: code === d.current_iata ? "#f59e0b" : "#0284c7", fillOpacity: 1 })
           .bindTooltip(code, { permanent: true, direction: "top", offset: [0, -8] })
           .bindPopup(`<strong>${code}</strong> — ${info.city}`).addTo(layerGroup);
       }
     }
   }
-  L.circleMarker([cfg.homeLat, cfg.homeLon], { radius: 6, color: "#fff", weight: 2, fillColor: "#22c55e", fillOpacity: 1 })
+  L.circleMarker([cfg.homeLat, unwrapLon(cfg.homeLon, mapRefLon)], { radius: 6, color: "#fff", weight: 2, fillColor: "#22c55e", fillOpacity: 1 })
     .bindPopup(`🏡 Home — ${cfg.homeCity}`).addTo(layerGroup);
-  bounds.push([cfg.homeLat, cfg.homeLon]);
+  bounds.push([cfg.homeLat, unwrapLon(cfg.homeLon, mapRefLon)]);
 
   if (d.live_adsb && d.live_adsb.lat != null) {
     let heading = d.live_adsb.track;
@@ -1577,46 +1597,54 @@ function renderAll(d, force) {
       html: planeSvg,
       iconSize: [32, 32], iconAnchor: [16, 16]
     });
-    planeMarker = L.marker([d.live_adsb.lat, d.live_adsb.lon], { icon: planeIcon })
+    const pLon = unwrapLon(d.live_adsb.lon, mapRefLon);
+    planeMarker = L.marker([d.live_adsb.lat, pLon], { icon: planeIcon })
       .bindPopup(`<strong>${d.live_adsb.callsign} (LIVE)</strong><br>${d.live_adsb.on_ground ? "On ground" : `Alt: ${d.live_adsb.alt_ft != null ? Number(d.live_adsb.alt_ft).toLocaleString() + " ft" : "?"}`}<br>Speed: ${d.live_adsb.gs_kt != null ? Math.round(d.live_adsb.gs_kt) + " kts" : "?"}${heading != null ? `<br>Heading: ${rot}°` : ""}`)
       .addTo(layerGroup);
     if (!d.live_adsb.on_ground) {
-      startPlaneGlide(planeMarker, d.live_adsb.lat, d.live_adsb.lon, heading, d.live_adsb.gs_kt, d.active_leg ? airportInfo(d.active_leg.dest) : null);
+      startPlaneGlide(planeMarker, d.live_adsb.lat, pLon, heading, d.live_adsb.gs_kt, d.active_leg ? airportInfo(d.active_leg.dest) : null);
     }
-    bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
+    bounds.push([d.live_adsb.lat, pLon]);
   } else if (d.estimated_pos && d.estimated_pos.lat != null) {
     const rot = Math.round(d.estimated_pos.heading || 0);
     const estSvg = `<svg viewBox="0 0 24 24" width="32" height="32" style="display:block;transform:rotate(${rot}deg);transform-origin:50% 50%;opacity:0.82;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));"><path d="M12 2L14.2 9.2L21 13.5V15.5L14.2 13.2L13.8 18.8L16.5 20.5V22L12 20.8L7.5 22V20.5L10.2 18.8L9.8 13.2L3 15.5V13.5L9.8 9.2L12 2Z" fill="#6366f1" stroke="#ffffff" stroke-width="1.4" stroke-dasharray="2,1" stroke-linejoin="round"/></svg>`;
     const estIcon = L.divIcon({ className: "", html: estSvg, iconSize: [32, 32], iconAnchor: [16, 16] });
-    L.marker([d.estimated_pos.lat, d.estimated_pos.lon], { icon: estIcon })
+    const eLon = unwrapLon(d.estimated_pos.lon, mapRefLon);
+    L.marker([d.estimated_pos.lat, eLon], { icon: estIcon })
       .bindPopup(`<strong>${d.active_leg ? d.active_leg.flight : "Flight"} (ESTIMATED)</strong><br>Out of terrestrial ADS-B range${d.estimated_pos.last_live_str ? `<br>Last live fix: ${d.estimated_pos.last_live_str}` : ""}<br>Live radar resumes near ${d.active_leg ? d.active_leg.dest : "destination"}`)
       .addTo(layerGroup);
-    bounds.push([d.estimated_pos.lat, d.estimated_pos.lon]);
+    bounds.push([d.estimated_pos.lat, eLon]);
   }
   // Map framing:
   // - Taxiing (ADS-B on ground): zoom tightly onto the airport around Dad's plane (zoom 14)
   // - Airborne (ADS-B in flight): frame departure + arrival + live aircraft
   // - Other states: center on Dad's current location zoomed to include next destination
   let mapMode = "default";
-  let dadCenter = [d.current_lat != null ? d.current_lat : cfg.homeLat, d.current_lon != null ? d.current_lon : cfg.homeLon];
+  let dadCenter = [d.current_lat != null ? d.current_lat : cfg.homeLat, unwrapLon(d.current_lon != null ? d.current_lon : cfg.homeLon, mapRefLon)];
   const focusPts = [];
   let focusZoom = null;
 
   if (d.live_adsb && d.live_adsb.lat != null && d.live_adsb.on_ground) {
     mapMode = "taxi";
-    dadCenter = [d.live_adsb.lat, d.live_adsb.lon];
+    dadCenter = [d.live_adsb.lat, unwrapLon(d.live_adsb.lon, mapRefLon)];
     focusPts.push(dadCenter);
     focusZoom = 14;
   } else if (d.live_adsb && d.live_adsb.lat != null && d.active_leg) {
     mapMode = "airborne";
-    const oInfo = airportInfo(d.active_leg.origin), dstInfo = airportInfo(d.active_leg.dest);
-    dadCenter = [d.live_adsb.lat, d.live_adsb.lon];
-    focusPts.push([oInfo.lat, oInfo.lon], [dstInfo.lat, dstInfo.lon], dadCenter);
+    const oInfo = d.active_leg.origin === "LIVE" ? { lat: d.live_adsb.lat, lon: d.live_adsb.lon } : airportInfo(d.active_leg.origin);
+    const dstInfo = airportInfo(d.active_leg.dest);
+    const oLon = unwrapLon(oInfo.lon, mapRefLon);
+    const dLon = unwrapLon(dstInfo.lon, oLon);
+    dadCenter = [d.live_adsb.lat, unwrapLon(d.live_adsb.lon, oLon)];
+    focusPts.push([oInfo.lat, oLon], [dstInfo.lat, dLon], dadCenter);
   } else if (d.estimated_pos && d.estimated_pos.lat != null && d.active_leg) {
     mapMode = "airborne";
-    const oInfo = airportInfo(d.active_leg.origin), dstInfo = airportInfo(d.active_leg.dest);
-    dadCenter = [d.estimated_pos.lat, d.estimated_pos.lon];
-    focusPts.push([oInfo.lat, oInfo.lon], [dstInfo.lat, dstInfo.lon], dadCenter);
+    const oInfo = d.active_leg.origin === "LIVE" ? { lat: d.estimated_pos.lat, lon: d.estimated_pos.lon } : airportInfo(d.active_leg.origin);
+    const dstInfo = airportInfo(d.active_leg.dest);
+    const oLon = unwrapLon(oInfo.lon, mapRefLon);
+    const dLon = unwrapLon(dstInfo.lon, oLon);
+    dadCenter = [d.estimated_pos.lat, unwrapLon(d.estimated_pos.lon, oLon)];
+    focusPts.push([oInfo.lat, oLon], [dstInfo.lat, dLon], dadCenter);
   } else {
     if (d.active_leg) {
       const oInfo = airportInfo(d.active_leg.origin);
