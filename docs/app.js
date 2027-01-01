@@ -517,10 +517,99 @@ function parseTripDescription(desc, startUtc) {
   return { legs, layovers };
 }
 
+function parseMiCrewDateToken(hh, mm, dayNum, monStr, refUtc, tz) {
+  const monNum = MONTH_MAP[String(monStr || "").toUpperCase()];
+  if (monNum === undefined) return null;
+  const refParts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz || cfg.homeTz, year: "numeric", month: "numeric"
+  }).formatToParts(new Date(refUtc * 1000)).map(x => [x.type, +x.value]));
+  let yr = refParts.year;
+  const refM0 = refParts.month - 1;
+  if (refM0 === 11 && monNum === 0) yr += 1;
+  else if (refM0 === 0 && monNum === 11) yr -= 1;
+  return zonedToUtcSec(yr, monNum, +dayNum, +hh, +mm, tz || cfg.homeTz);
+}
+
+function parseSingleFlightEvent(summary, desc, dtstart, dtend) {
+  const mSum = summary.match(/^(D[H]?\s+)?([A-Z]{2}\d+)\s*:\s*([A-Z]{3})\s*-\s*([A-Z]{3})\b/i);
+  if (!mSum || !dtstart || dtend <= dtstart) return null;
+  const dhFlag = Boolean(mSum[1]);
+  const flt = mSum[2].toUpperCase();
+  const org = mSum[3].toUpperCase();
+  const dst = mSum[4].toUpperCase();
+  const oInfo = airportInfo(org), dInfo = airportInfo(dst);
+  const text = (desc || "").replace(/\\n/g, "\n").replace(/\\,/g, ",").replace(/\\;/g, ";");
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+
+  let acft = "", reportUtc = null, reportLocal = null, layover = null;
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const mEqp = ln.match(/Eqp\/Ship-\s*([A-Z0-9]+)/i);
+    if (mEqp) acft = mEqp[1].toUpperCase();
+    const mRpt = ln.match(/\bRpt-\s*(\d{2})(\d{2})\s+(\d{1,2})([A-Z]{3})/i);
+    if (mRpt && !reportUtc) {
+      reportUtc = parseMiCrewDateToken(mRpt[1], mRpt[2], mRpt[3], mRpt[4], dtstart, oInfo.tz);
+      if (reportUtc) reportLocal = fmtInTz(reportUtc, oInfo.tz, { hour: "numeric", minute: "2-digit", hour12: true });
+    }
+    const mLay = ln.match(/^LAYOVER\s+(\d{1,2}:\d{2})\/([A-Z]{3})/i);
+    if (mLay) {
+      const dur = mLay[1], iata = mLay[2].toUpperCase();
+      let hotel = "", phone = "";
+      if (i + 1 < lines.length && !/^(This data|Rpt-|Dep-|Arr-|Blk-|LAYOVER|TOTALS)/i.test(lines[i + 1])) {
+        const hline = lines[++i];
+        const pm = hline.match(/(\d{3}[-.\s]\d{3}[-.\s]\d{4})/);
+        if (pm) { phone = pm[1]; hotel = hline.slice(0, pm.index).replace(/[:\s]+$/, ""); }
+        else { hotel = hline.replace(/[:\s]+$/, ""); }
+      }
+      layover = { iata, city: airportInfo(iata).city, duration: dur, hotel, phone };
+    }
+  }
+
+  const prefix = flt.slice(0, 2), num = flt.slice(2);
+  const icaoMap = { DL: "DAL", AA: "AAL", UA: "UAL", WN: "SWA", AS: "ASA", B6: "JBU", NK: "NKS", F9: "FFT" };
+  const callsign = (icaoMap[prefix] || prefix) + num;
+  const depUtc = dtstart, arrUtc = dtend;
+  const leg = {
+    flight: dhFlag ? `DH ${flt}` : flt, callsign, deadhead: dhFlag, origin: org, origin_city: oInfo.city,
+    dest: dst, dest_city: dInfo.city, aircraft: acft,
+    report_utc: reportUtc, report_local: reportLocal,
+    dep_utc: depUtc, arr_utc: arrUtc,
+    dep_local: fmtInTz(depUtc, oInfo.tz, { hour: "numeric", minute: "2-digit", hour12: true }),
+    arr_local: fmtInTz(arrUtc, dInfo.tz, { hour: "numeric", minute: "2-digit", hour12: true }),
+    dep_home: fmtInTz(depUtc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }),
+    arr_home: fmtInTz(arrUtc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }),
+    dep_time_home: fmtInTz(depUtc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }),
+    arr_time_home: fmtInTz(arrUtc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }),
+    date_str: fmtInTz(depUtc, cfg.homeTz, { weekday: "short", month: "short", day: "numeric" }),
+  };
+  return { leg, layover };
+}
+
+function parseRotationReport(summary, desc, dtstart, dtend) {
+  const m = summary.match(/^Rotation\s+Report\s+([A-Z]{3})\s+(\S+)/i);
+  if (!m) return null;
+  const base = m[1].toUpperCase(), rotNum = m[2];
+  const text = (desc || "").replace(/\\n/g, "\n").replace(/\\,/g, ",").replace(/\\;/g, ";");
+  const baseTz = airportInfo(base).tz || cfg.homeTz;
+  let rlsUtc = null;
+  const mRls = text.match(/Rls-\s*(\d{2})(\d{2})\s+(\d{1,2})([A-Z]{3})/i);
+  if (mRls) rlsUtc = parseMiCrewDateToken(mRls[1], mRls[2], mRls[3], mRls[4], dtstart, baseTz);
+  const mDays = text.match(/(\d+)\s+Days?/i);
+  if (!rlsUtc) rlsUtc = dtstart + (mDays ? Number(mDays[1]) * 86400 : 4 * 86400);
+  const mLay = text.match(/Layover-\s*([^\n]+)/i);
+  const layStr = mLay ? mLay[1].trim() : "";
+  const label = layStr ? `${rotNum} ${layStr}` : `${rotNum} (${base})`;
+  return { rotNum, base, label, start_utc: dtstart, rls_utc: Math.max(rlsUtc, dtend), legs: [], layovers: [] };
+}
+
 function parseIcs(rawText) {
   const unfolded = rawText.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "");
   const blocks = unfolded.split("BEGIN:VEVENT").slice(1);
   const events = [];
+  const rotReports = [];
+  const singleFlights = [];
+  const existingLegKeys = new Set();
+
   for (const b of blocks) {
     const body = b.split("END:VEVENT")[0];
     const getField = name => {
@@ -539,17 +628,97 @@ function parseIcs(rawText) {
     const dtend = parseIcsDate(eRaw.val, eRaw.tz) || dtstart;
     if (!dtstart) continue;
     const desc = getField("DESCRIPTION");
+
+    // MiCrew Format #2: Rotation Report anchor
+    const rot = parseRotationReport(summary, desc, dtstart, dtend);
+    if (rot) { rotReports.push(rot); continue; }
+
+    // MiCrew Format #1: Grouped multi-leg trip in DESCRIPTION
     const { legs, layovers } = parseTripDescription(desc, dtstart);
+    if (legs.length) {
+      for (const l of legs) existingLegKeys.add(`${l.callsign}:${Math.round(l.dep_utc / 900)}`);
+      const startUtc = Math.min(dtstart, legs[0].dep_utc - 3600);
+      const endUtc = Math.max(dtend, legs[legs.length - 1].arr_utc + 1800);
+      events.push({ summary, kind: "trip", start_utc: startUtc, end_utc: endUtc, legs, layovers });
+      continue;
+    }
+
+    // MiCrew Format #2: Individual flight leg event (DL3069 : ATL - BNA)
+    const sf = parseSingleFlightEvent(summary, desc, dtstart, dtend);
+    if (sf) { singleFlights.push(sf); continue; }
+
     let kind = "other";
-    if (legs.length) kind = "trip";
-    else if (/golden/i.test(summary)) kind = "golden";
+    if (/golden/i.test(summary)) kind = "golden";
     else if (/off|x-day/i.test(summary)) kind = "off";
     else if (/\b(?:res|lc|sc|reserve)\b/i.test(summary)) kind = "reserve";
     else if (/vac/i.test(summary)) kind = "vacation";
-    const startUtc = legs.length ? Math.min(dtstart, legs[0].dep_utc - 3600) : dtstart;
-    const endUtc = legs.length ? Math.max(dtend, legs[legs.length-1].arr_utc + 1800) : dtend;
-    events.push({ summary, kind, start_utc: startUtc, end_utc: endUtc, legs, layovers });
+    events.push({ summary, kind, start_utc: dtstart, end_utc: dtend, legs: [], layovers: [] });
   }
+
+  // Stitch MiCrew Format #2 individual legs into multi-day trip objects
+  if (singleFlights.length) {
+    singleFlights.sort((a, b) => a.leg.dep_utc - b.leg.dep_utc);
+    rotReports.sort((a, b) => a.start_utc - b.start_utc);
+    const deduped = singleFlights.filter(sf => {
+      const k = `${sf.leg.callsign}:${Math.round(sf.leg.dep_utc / 900)}`;
+      if (existingLegKeys.has(k)) return false;
+      existingLegKeys.add(k);
+      return true;
+    });
+
+    const ungrouped = [];
+    for (const sf of deduped) {
+      const rot = rotReports.find(r => (r.start_utc - 7200) <= sf.leg.dep_utc && sf.leg.dep_utc <= (r.rls_utc + 7200));
+      if (rot) {
+        const idx = rot.legs.length;
+        if (idx === 0 && !sf.leg.report_utc) {
+          sf.leg.report_utc = rot.start_utc;
+          sf.leg.report_local = fmtInTz(rot.start_utc, airportInfo(sf.leg.origin).tz, { hour: "numeric", minute: "2-digit", hour12: true });
+        }
+        rot.legs.push(sf.leg);
+        if (sf.layover) rot.layovers.push({ ...sf.layover, after_leg_index: idx });
+      } else {
+        ungrouped.push(sf);
+      }
+    }
+
+    for (const rot of rotReports) {
+      if (!rot.legs.length) continue;
+      const startUtc = Math.min(rot.start_utc, rot.legs[0].dep_utc - 3600);
+      const endUtc = Math.max(rot.rls_utc, rot.legs[rot.legs.length - 1].arr_utc + 1800);
+      events.push({ summary: rot.label, kind: "trip", start_utc: startUtc, end_utc: endUtc, legs: rot.legs, layovers: rot.layovers });
+    }
+
+    // Fallback: chain ungrouped individual legs into trips (e.g., if Rotation Report was omitted)
+    let curTrip = null;
+    const flushTrip = () => {
+      if (!curTrip || !curTrip.legs.length) return;
+      const layCities = curTrip.layovers.map(l => l.iata).filter(Boolean);
+      const dests = curTrip.legs.map(l => l.dest).filter(d => d !== cfg.homeIata);
+      const label = layCities.length ? `Trip: ${[...new Set(layCities)].join(", ")}` : `${curTrip.legs[0].flight} (${curTrip.legs[0].origin}→${dests[dests.length - 1] || curTrip.legs[curTrip.legs.length - 1].dest})`;
+      events.push({
+        summary: label, kind: "trip",
+        start_utc: (curTrip.legs[0].report_utc || (curTrip.legs[0].dep_utc - 3600)),
+        end_utc: curTrip.legs[curTrip.legs.length - 1].arr_utc + 1800,
+        legs: curTrip.legs, layovers: curTrip.layovers,
+      });
+      curTrip = null;
+    };
+    for (const sf of ungrouped) {
+      if (curTrip) {
+        const prev = curTrip.legs[curTrip.legs.length - 1];
+        const gap = sf.leg.dep_utc - prev.arr_utc;
+        const returnedHome = (prev.dest === cfg.homeIata && gap >= 6 * 3600);
+        if (gap > 36 * 3600 || gap < -3600 || returnedHome) flushTrip();
+      }
+      if (!curTrip) curTrip = { legs: [], layovers: [] };
+      const idx = curTrip.legs.length;
+      curTrip.legs.push(sf.leg);
+      if (sf.layover) curTrip.layovers.push({ ...sf.layover, after_leg_index: idx });
+    }
+    flushTrip();
+  }
+
   events.sort((a, b) => a.start_utc - b.start_utc);
   return events;
 }
