@@ -1,8 +1,12 @@
 const WORKER_URL = "https://wheres-dad-api.bt4y1or.workers.dev";
 const VERCEL_ADSB_URL = "https://wheres-my-pilot-rho.vercel.app/api/adsb";
 const CFG_KEY = "wheres_dad_cfg_v1";
+const AIRBORNE_MEM_KEY = "wmp_airborne_mem_v1";
+const NO_ADSB_AIRPORTS = new Set(["LOS", "ACC", "DSS", "DKR", "ABJ", "ROB", "FNA", "FIH", "LAD", "NBO", "ADD"]);
 let cfAdsbCooldownUntil = 0;
 let lastSeenNearDest = { key: "", ts: 0 };
+let statusCache = {}; // keyed by legKey -> { ts, data }
+const STATUS_POLL_MS = 15 * 60 * 1000; // max 1 flight-status API call per 15 min per leg
 
 let activeFacts = (window.GENERAL_PILOT_FACTS || []).slice();
 let activeAircraftFamily = null;
@@ -308,6 +312,59 @@ function bearingDeg(lat1, lon1, lat2, lon2) {
   const y = Math.sin(dl) * Math.cos(p2);
   const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
   return ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
+}
+
+// Great-circle interpolation (returns [lat, lon] at fraction f in [0, 1])
+function greatCirclePoint(lat1, lon1, lat2, lon2, f) {
+  const toRad = d => d * Math.PI / 180, toDeg = r => r * 180 / Math.PI;
+  const p1 = toRad(lat1), l1 = toRad(lon1), p2 = toRad(lat2), l2 = toRad(lon2);
+  const x1 = Math.cos(p1) * Math.cos(l1), y1 = Math.cos(p1) * Math.sin(l1), z1 = Math.sin(p1);
+  const x2 = Math.cos(p2) * Math.cos(l2), y2 = Math.cos(p2) * Math.sin(l2), z2 = Math.sin(p2);
+  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+  const omega = Math.acos(dot);
+  if (omega < 1e-5) return [lat1 + (lat2 - lat1) * f, lon1 + (lon2 - lon1) * f];
+  const sinO = Math.sin(omega);
+  const a = Math.sin((1 - f) * omega) / sinO;
+  const b = Math.sin(f * omega) / sinO;
+  const x = a * x1 + b * x2, y = a * y1 + b * y2, z = a * z1 + b * z2;
+  return [toDeg(Math.atan2(z, Math.sqrt(x * x + y * y))), toDeg(Math.atan2(y, x))];
+}
+
+function greatCircleArc(lat1, lon1, lat2, lon2, steps = 32) {
+  const dist = haversineMiles(lat1, lon1, lat2, lon2);
+  if (dist < 1000) return [[lat1, lon1], [lat2, lon2]];
+  const pts = [];
+  for (let i = 0; i <= steps; i++) pts.push(greatCirclePoint(lat1, lon1, lat2, lon2, i / steps));
+  return pts;
+}
+
+function loadAirborneMem(legKey) {
+  try {
+    const m = JSON.parse(localStorage.getItem(AIRBORNE_MEM_KEY) || "null");
+    if (m && m.key === legKey && (Date.now() / 1000 - m.ts) < 20 * 3600) return m;
+  } catch {}
+  return null;
+}
+
+function saveAirborneMem(legKey, data) {
+  try {
+    localStorage.setItem(AIRBORNE_MEM_KEY, JSON.stringify({ key: legKey, ts: Math.floor(Date.now() / 1000), ...data }));
+  } catch {}
+}
+
+async function fetchFlightStatus(flightIata, legKey) {
+  const c = statusCache[legKey];
+  if (c && (Date.now() - c.ts) < STATUS_POLL_MS) return c.data;
+  try {
+    const clean = String(flightIata || "").replace(/^DH\s+/i, "").trim().toUpperCase();
+    const r = await fetch(`${WORKER_URL}/status?flight=${encodeURIComponent(clean)}`);
+    if (!r.ok) return c ? c.data : null;
+    const data = await r.json();
+    statusCache[legKey] = { ts: Date.now(), data };
+    return data;
+  } catch {
+    return c ? c.data : null;
+  }
 }
 
 // Convert wall-clock (y, m0, d, hh, mm) in a specific IANA timezone to epoch seconds
@@ -710,7 +767,8 @@ async function load(force = false) {
     let activeTrip = events.find(ev => ev.kind === "trip" && (ev.start_utc - 3600) <= nowSec && nowSec <= (ev.end_utc + 3600)) || null;
     let statusMode = "home", headline = `Home in ${shortCity(cfg.homeCity)}!`, subline = "Not currently on a trip.";
     let currentIata = cfg.homeIata, currentCity = cfg.homeCity, currentLat = cfg.homeLat, currentLon = cfg.homeLon, dadTz = cfg.homeTz;
-    let activeLeg = null, nextLeg = null, currentLayover = null, liveAdsb = null, earlyArrivalLikely = false, sawNearDest = false;
+    let activeLeg = null, nextLeg = null, currentLayover = null, liveAdsb = null, estimatedPos = null, flightStatus = null;
+    let earlyArrivalLikely = false, sawNearDest = false, isOceanicEstimated = false;
     let homeEta = "Home now", sleeps = 0;
 
     if (activeTrip && activeTrip.legs.length) {
@@ -725,8 +783,9 @@ async function load(force = false) {
 
       for (let i = 0; i < legs.length; i++) {
         const leg = legs[i];
-        // Start checking ADS-B 10 minutes before scheduled push-back (polled once/min while at airport)
-        if (leg.dep_utc - 600 <= nowSec && nowSec <= leg.arr_utc + 5400) {
+        const legDurSec = Math.max(1, leg.arr_utc - leg.dep_utc);
+        // Start checking ADS-B 10 minutes before scheduled push-back; allow up to 2h past arr for delays
+        if (leg.dep_utc - 600 <= nowSec && nowSec <= leg.arr_utc + 7200) {
           const adsb = await fetchAdsb(leg.callsign);
           if (adsb || (leg.dep_utc <= nowSec && nowSec <= leg.arr_utc)) {
             statusMode = "inflight"; activeLeg = leg; liveAdsb = adsb;
@@ -739,6 +798,9 @@ async function load(force = false) {
               const distD = haversineMiles(adsb.lat, adsb.lon, dInfo.lat, dInfo.lon);
               if (distD <= 20 || (adsb.on_ground && distD < distO)) {
                 lastSeenNearDest = { key: legKey, ts: nowSec };
+              }
+              if (!adsb.on_ground && ((adsb.alt_ft != null && adsb.alt_ft >= 3000) || distO >= 25)) {
+                saveAirborneMem(legKey, { lat: adsb.lat, lon: adsb.lon, alt_ft: adsb.alt_ft, gs_kt: adsb.gs_kt, distD, source: "adsb" });
               }
               if (adsb.on_ground) {
                 const mph = adsb.gs_kt ? Math.round(adsb.gs_kt * 1.15078) : 0;
@@ -754,15 +816,72 @@ async function load(force = false) {
                 subline = `Live radar • Flying to ${leg.dest_city}`;
               }
             } else {
-              const schedFrac = (nowSec - leg.dep_utc) / Math.max(1, leg.arr_utc - leg.dep_utc);
+              let airMem = loadAirborneMem(legKey);
+              const isNoAdsbOrigin = NO_ADSB_AIRPORTS.has(leg.origin);
+              const isLongHaul = legDurSec >= 5 * 3600;
+              const secsPastDep = nowSec - leg.dep_utc;
               sawNearDest = (lastSeenNearDest.key === legKey);
-              earlyArrivalLikely = sawNearDest || schedFrac >= 0.7 || (leg.arr_utc - nowSec) <= 900;
-              if (sawNearDest) {
+
+              // Fallback-only flight-status check (AirLabs via Worker, max once/15m) if not yet confirmed airborne
+              if (!sawNearDest && !airMem && (isNoAdsbOrigin || secsPastDep >= 900)) {
+                const st = await fetchFlightStatus(leg.flight, legKey);
+                if (st && st.enabled) {
+                  flightStatus = st;
+                  if (st.status === "en-route" || st.status === "active") {
+                    const depTs = st.dep_actual_utc || leg.dep_utc;
+                    saveAirborneMem(legKey, { lat: oInfo.lat, lon: oInfo.lon, distD: haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon), source: "status", dep_actual_utc: depTs, arr_est_utc: st.arr_estimated_utc || leg.arr_utc });
+                    airMem = loadAirborneMem(legKey);
+                  }
+                }
+              }
+
+              const secsToArr = leg.arr_utc - nowSec;
+              const schedFrac = secsPastDep / legDurSec;
+              const confirmedAirborneFar = Boolean(airMem && (airMem.distD == null || airMem.distD > 50));
+              earlyArrivalLikely = sawNearDest || (!confirmedAirborneFar && (secsToArr <= 2100 || (legDurSec <= 7200 && schedFrac >= 0.85)));
+
+              if (flightStatus && flightStatus.status === "cancelled") {
+                headline = `Flight Cancelled: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+                subline = `Reported cancelled • Check with ${getPersona().subjectLower} for updates`;
+              } else if (flightStatus && flightStatus.status === "landed") {
+                sawNearDest = true;
+                headline = `Landed at ${leg.dest}: ${leg.flight}`;
+                subline = `Confirmed landed in ${dInfo.city}`;
+              } else if (sawNearDest) {
                 headline = `Landed at ${leg.dest}: ${leg.flight}`;
                 subline = `Tracked approach into ${dInfo.city} • At or heading to the gate`;
+              } else if (confirmedAirborneFar || (isNoAdsbOrigin && (!flightStatus || !flightStatus.enabled))) {
+                isOceanicEstimated = true;
+                const refLat = (airMem && airMem.lat != null) ? airMem.lat : oInfo.lat;
+                const refLon = (airMem && airMem.lon != null) ? airMem.lon : oInfo.lon;
+                const refTs = (airMem && airMem.source === "adsb") ? airMem.ts : ((airMem && airMem.dep_actual_utc) || leg.dep_utc);
+                const targetArr = (airMem && airMem.arr_est_utc) || leg.arr_utc;
+                const frac = Math.max(0.02, Math.min(0.95, (nowSec - refTs) / Math.max(300, targetArr - refTs)));
+                const [eLat, eLon] = greatCirclePoint(refLat, refLon, dInfo.lat, dInfo.lon, frac);
+                const eHeading = bearingDeg(eLat, eLon, dInfo.lat, dInfo.lon);
+                const remMiles = haversineMiles(eLat, eLon, dInfo.lat, dInfo.lon);
+                const totMiles = haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon);
+                const pct = totMiles > 10 ? Math.max(2, Math.min(95, Math.round(((totMiles - remMiles) / totMiles) * 100))) : Math.round(frac * 100);
+                const minsLeft = Math.max(1, Math.round((targetArr - nowSec) / 60));
+                estimatedPos = {
+                  lat: eLat, lon: eLon, heading: eHeading, pct, mins_left: minsLeft,
+                  reason: isNoAdsbOrigin && !(airMem && airMem.source === "adsb") ? "no_origin_radar" : "oceanic",
+                  last_live_str: (airMem && airMem.source === "adsb") ? fmtInTz(airMem.ts, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }) : null,
+                };
+                headline = `In Flight (Estimated): ${leg.flight} (${leg.origin} → ${leg.dest})`;
+                subline = estimatedPos.reason === "no_origin_radar"
+                  ? `No local radar at ${leg.origin} • Estimated along route • Live radar resumes in range`
+                  : `Out of terrestrial ADS-B range${estimatedPos.last_live_str ? ` (last live ${estimatedPos.last_live_str})` : ""} • Live radar resumes near ${leg.dest}`;
+              } else if (flightStatus && (flightStatus.status === "delayed" || (flightStatus.dep_delayed && flightStatus.dep_delayed >= 15))) {
+                const estDep = flightStatus.dep_estimated_utc ? fmtInTz(flightStatus.dep_estimated_utc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }) : null;
+                headline = `Delayed: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+                subline = estDep ? `Estimated departure ${estDep}${flightStatus.dep_delayed ? ` (+${flightStatus.dep_delayed}m)` : ""}` : `Delayed${flightStatus.dep_delayed ? ` by ~${flightStatus.dep_delayed} min` : ""} • Waiting for takeoff`;
               } else if (earlyArrivalLikely) {
                 headline = `Arriving at ${leg.dest}: ${leg.flight}`;
                 subline = `Scheduled arrival ${leg.arr_time_home} • May have already landed early`;
+              } else if (isLongHaul && secsPastDep >= 2700) {
+                headline = `En Route or Delayed: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+                subline = `Outside radar coverage or delayed at ${leg.origin} • Scheduled arrival ${leg.arr_time_home}`;
               } else {
                 headline = `Scheduled: ${leg.flight} (${leg.origin} → ${leg.dest})`;
                 subline = `Waiting for takeoff / live radar signal • Scheduled ${leg.dep_time_home} – ${leg.arr_time_home}`;
@@ -843,6 +962,8 @@ async function load(force = false) {
         const minsLeft = etaMph ? Math.max(1, Math.round((rem / etaMph) * 60)) : null;
         flightProgress = { phase: "airborne", pct, mins_left: minsLeft, origin: activeLeg.origin, dest: activeLeg.dest };
       }
+    } else if (statusMode === "inflight" && activeLeg && estimatedPos) {
+      flightProgress = { phase: "estimated", pct: estimatedPos.pct, mins_left: estimatedPos.mins_left, origin: activeLeg.origin, dest: activeLeg.dest };
     }
 
     // 5. Parallel fetch: Weather + KV state (Notes & Waves)
@@ -890,6 +1011,7 @@ async function load(force = false) {
       current_iata: currentIata, current_city: currentCity, current_lat: currentLat, current_lon: currentLon,
       dad_sky_phase: dadSkyPhase, dad_local_time: dadLocalTime, dad_sleeping: dadSleeping,
       active_leg: activeLeg, next_leg: nextLeg, current_layover: currentLayover, live_adsb: liveAdsb,
+      estimated_pos: estimatedPos, flight_status: flightStatus, is_oceanic_estimated: isOceanicEstimated,
       early_arrival_likely: earlyArrivalLikely, saw_near_dest: sawNearDest, flight_progress: flightProgress,
       weather_home: wHome, weather_dad: statusMode === "home" ? wHome : (wDad || wHome),
       dad_note: decDadNote,
@@ -910,6 +1032,8 @@ async function load(force = false) {
       const distD = haversineMiles(liveAdsb.lat, liveAdsb.lon, dInfo.lat, dInfo.lon);
       const nearAirportOrLow = liveAdsb.on_ground || (liveAdsb.alt_ft != null && liveAdsb.alt_ft < 10000) || distO <= 30 || distD <= 30;
       pollIntervalMs = nearAirportOrLow ? 5000 : 15000;
+    } else if (isOceanicEstimated || (activeLeg && (activeLeg.arr_utc - activeLeg.dep_utc) >= 5 * 3600 && (nowSec - activeLeg.dep_utc) >= 2700)) {
+      pollIntervalMs = 60000; // Out of terrestrial radar range — check once/min until coastal radar picks up
     } else {
       pollIntervalMs = 15000;
     }
@@ -1103,10 +1227,27 @@ function renderAll(d, force) {
       emoji.textContent = "✈️☁️";
       head.textContent = `${P.subject} is flying to ${shortCity(d.active_leg.dest_city)}!`;
       sub.textContent = fp && fp.mins_left ? `Flight ${d.active_leg.flight} • About ${fp.mins_left} min left (live radar)!` : `Flight ${d.active_leg.flight} • Live on radar!`;
+    } else if (d.flight_status && d.flight_status.status === "cancelled") {
+      emoji.textContent = "🛑✈️";
+      head.textContent = `${P.poss} flight to ${shortCity(d.active_leg.dest_city)} was cancelled`;
+      sub.textContent = `Flight ${d.active_leg.flight} • Waiting for new trip plans!`;
     } else if (d.saw_near_dest) {
       emoji.textContent = "🛬✨";
       head.textContent = `${P.subject} just landed in ${shortCity(d.active_leg.dest_city)}!`;
       sub.textContent = `Flight ${d.active_leg.flight} • At or heading to the gate!`;
+    } else if (d.estimated_pos) {
+      emoji.textContent = "✈️🌊";
+      head.textContent = `${P.subject} is flying to ${shortCity(d.active_leg.dest_city)}!`;
+      const hrs = Math.floor((d.estimated_pos.mins_left || 0) / 60), mins = (d.estimated_pos.mins_left || 0) % 60;
+      const etaTxt = hrs > 0 ? `${hrs}h ${mins}m` : `${mins} min`;
+      sub.textContent = d.estimated_pos.reason === "no_origin_radar"
+        ? `Flight ${d.active_leg.flight} • No local radar at ${d.active_leg.origin} • Est. ~${etaTxt} left (live radar resumes in range)`
+        : `Flight ${d.active_leg.flight} • Out of radar range — est. ~${etaTxt} left!`;
+    } else if (d.flight_status && (d.flight_status.status === "delayed" || (d.flight_status.dep_delayed && d.flight_status.dep_delayed >= 15))) {
+      const estDep = d.flight_status.dep_estimated_utc ? fmtInTz(d.flight_status.dep_estimated_utc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }) : null;
+      emoji.textContent = "⏳🛫";
+      head.textContent = `${P.poss} flight to ${shortCity(d.active_leg.dest_city)} is delayed`;
+      sub.textContent = estDep ? `Flight ${d.active_leg.flight} • New est. departure: ${estDep}` : `Flight ${d.active_leg.flight} • Delayed at ${shortCity(d.active_leg.origin_city)}`;
     } else if (d.early_arrival_likely) {
       emoji.textContent = "🛬✨";
       head.textContent = `${P.subject} is arriving in ${shortCity(d.active_leg.dest_city)}!`;
@@ -1137,6 +1278,11 @@ function renderAll(d, force) {
       document.getElementById("progPlane").style.left = fp.pct + "%";
       if (fp.phase === "taxi_out") document.getElementById("progMeta").textContent = `Taxiing at ${fp.origin} • Waiting for takeoff!`;
       else if (fp.phase === "taxi_in") document.getElementById("progMeta").textContent = `Landed at ${fp.dest} • Taxiing to the gate!`;
+      else if (fp.phase === "estimated") {
+        const hrs = Math.floor((fp.mins_left || 0) / 60), mins = (fp.mins_left || 0) % 60;
+        const etaTxt = hrs > 0 ? `${hrs}h ${mins}m` : `${mins} min`;
+        document.getElementById("progMeta").textContent = `~${fp.pct}% there • about ${etaTxt} left (estimated — out of radar range)`;
+      }
       else document.getElementById("progMeta").textContent = fp.mins_left ? `${fp.pct}% there • about ${fp.mins_left} min left (live radar)!` : `${fp.pct}% there (live radar)!`;
     } else prog.style.display = "none";
   } else {
@@ -1245,7 +1391,8 @@ function renderAll(d, force) {
       const o = airportInfo(l.origin), dst = airportInfo(l.dest);
       const isAct = d.active_leg && d.active_leg.flight === l.flight && d.active_leg.dep_utc === l.dep_utc;
       const isDone = l.arr_utc < nowSec;
-      L.polyline([[o.lat, o.lon], [dst.lat, dst.lon]], {
+      const arcPts = greatCircleArc(o.lat, o.lon, dst.lat, dst.lon, 32);
+      L.polyline(arcPts, {
         color: isAct ? "#0284c7" : (isDone ? "#16a34a" : "#f97316"),
         weight: isAct ? 5 : 3.5, dashArray: isDone ? null : "8,8", opacity: 0.9
       }).addTo(layerGroup);
@@ -1283,6 +1430,14 @@ function renderAll(d, force) {
       startPlaneGlide(planeMarker, d.live_adsb.lat, d.live_adsb.lon, heading, d.live_adsb.gs_kt, d.active_leg ? airportInfo(d.active_leg.dest) : null);
     }
     bounds.push([d.live_adsb.lat, d.live_adsb.lon]);
+  } else if (d.estimated_pos && d.estimated_pos.lat != null) {
+    const rot = Math.round(d.estimated_pos.heading || 0);
+    const estSvg = `<svg viewBox="0 0 24 24" width="32" height="32" style="display:block;transform:rotate(${rot}deg);transform-origin:50% 50%;opacity:0.82;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));"><path d="M12 2L14.2 9.2L21 13.5V15.5L14.2 13.2L13.8 18.8L16.5 20.5V22L12 20.8L7.5 22V20.5L10.2 18.8L9.8 13.2L3 15.5V13.5L9.8 9.2L12 2Z" fill="#6366f1" stroke="#ffffff" stroke-width="1.4" stroke-dasharray="2,1" stroke-linejoin="round"/></svg>`;
+    const estIcon = L.divIcon({ className: "", html: estSvg, iconSize: [32, 32], iconAnchor: [16, 16] });
+    L.marker([d.estimated_pos.lat, d.estimated_pos.lon], { icon: estIcon })
+      .bindPopup(`<strong>${d.active_leg ? d.active_leg.flight : "Flight"} (ESTIMATED)</strong><br>Out of terrestrial ADS-B range${d.estimated_pos.last_live_str ? `<br>Last live fix: ${d.estimated_pos.last_live_str}` : ""}<br>Live radar resumes near ${d.active_leg ? d.active_leg.dest : "destination"}`)
+      .addTo(layerGroup);
+    bounds.push([d.estimated_pos.lat, d.estimated_pos.lon]);
   }
   // Map framing:
   // - Taxiing (ADS-B on ground): zoom tightly onto the airport around Dad's plane (zoom 14)
@@ -1302,6 +1457,11 @@ function renderAll(d, force) {
     mapMode = "airborne";
     const oInfo = airportInfo(d.active_leg.origin), dstInfo = airportInfo(d.active_leg.dest);
     dadCenter = [d.live_adsb.lat, d.live_adsb.lon];
+    focusPts.push([oInfo.lat, oInfo.lon], [dstInfo.lat, dstInfo.lon], dadCenter);
+  } else if (d.estimated_pos && d.estimated_pos.lat != null && d.active_leg) {
+    mapMode = "airborne";
+    const oInfo = airportInfo(d.active_leg.origin), dstInfo = airportInfo(d.active_leg.dest);
+    dadCenter = [d.estimated_pos.lat, d.estimated_pos.lon];
     focusPts.push([oInfo.lat, oInfo.lon], [dstInfo.lat, dstInfo.lon], dadCenter);
   } else {
     if (d.active_leg) {

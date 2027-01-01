@@ -6,6 +6,8 @@ const CORS = {
 
 const ADSB_CACHE = new Map();
 const ADSB_CACHE_TTL_MS = 8000;
+const STATUS_CACHE = new Map();
+const STATUS_CACHE_TTL_MS = 15 * 60 * 1000;
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -130,6 +132,46 @@ export default {
         "Cache-Control": upstreamLimited ? "no-store" : "public, max-age=5",
         "X-Adsb-Cache": "MISS",
       });
+    }
+
+    // Fallback-only flight status (AirLabs) for non-ADS-B departures & extended ground delays (15m cache)
+    if (path === "/status" && request.method === "GET") {
+      if (!env.AIRLABS_API_KEY) {
+        return json({ enabled: false }, 200, { "Cache-Control": "public, max-age=300" });
+      }
+      const flt = String(url.searchParams.get("flight") || "").trim().toUpperCase();
+      if (!/^[A-Z0-9]{3,8}$/.test(flt)) {
+        return json({ error: "Invalid flight" }, 400);
+      }
+      const now = Date.now();
+      const cached = STATUS_CACHE.get(flt);
+      if (cached && now < cached.exp) {
+        return json(cached.payload, 200, { "Cache-Control": "public, max-age=300", "X-Status-Cache": "HIT" });
+      }
+      try {
+        const r = await fetch(`https://airlabs.co/api/v9/flight?flight_iata=${encodeURIComponent(flt)}&api_key=${encodeURIComponent(env.AIRLABS_API_KEY)}`, {
+          headers: { "User-Agent": "WheresMyPilot/1.0" },
+        });
+        if (!r.ok) return json({ enabled: true, status: "unknown" }, 200);
+        const d = await r.json();
+        const resp = (d && d.response) || null;
+        const payload = resp ? {
+          enabled: true,
+          status: resp.status || "unknown",
+          dep_delayed: resp.dep_delayed || 0,
+          dep_estimated_utc: resp.dep_estimated_ts || null,
+          dep_actual_utc: resp.dep_actual_ts || null,
+          arr_estimated_utc: resp.arr_estimated_ts || null,
+          arr_actual_utc: resp.arr_actual_ts || null,
+          dep_gate: resp.dep_gate || null,
+          arr_gate: resp.arr_gate || null,
+        } : { enabled: true, status: "unknown" };
+        if (STATUS_CACHE.size > 300) STATUS_CACHE.clear();
+        STATUS_CACHE.set(flt, { exp: now + STATUS_CACHE_TTL_MS, payload });
+        return json(payload, 200, { "Cache-Control": "public, max-age=300", "X-Status-Cache": "MISS" });
+      } catch {
+        return json({ enabled: true, status: "unknown" }, 200);
+      }
     }
 
     // POST-only ICS proxy so calendar URLs never appear in query strings
