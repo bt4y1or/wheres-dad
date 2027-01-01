@@ -1,7 +1,7 @@
 const WORKER_URL = "https://wheres-dad-api.bt4y1or.workers.dev";
 const VERCEL_ADSB_URL = "https://wheres-my-pilot-rho.vercel.app/api/adsb";
 const CFG_KEY = "wheres_dad_cfg_v1";
-const AIRBORNE_MEM_KEY = "wmp_airborne_mem_v1";
+const AIRBORNE_MEM_KEY = "wmp_airborne_mem_v2";
 const NO_ADSB_AIRPORTS = new Set(["LOS", "ACC", "DSS", "DKR", "ABJ", "ROB", "FNA", "FIH", "LAD", "NBO", "ADD"]);
 let cfAdsbCooldownUntil = 0;
 let lastSeenNearDest = { key: "", ts: 0 };
@@ -364,6 +364,16 @@ function saveAirborneMem(legKey, data) {
   try {
     localStorage.setItem(AIRBORNE_MEM_KEY, JSON.stringify({ key: legKey, ts: Math.floor(Date.now() / 1000), ...data }));
   } catch {}
+}
+
+function isGateReturnStatus(st, oInfo, dInfo) {
+  if (!st || !oInfo || !dInfo) return false;
+  const depT = st.dep_actual_utc || st.dep_estimated_utc;
+  const arrT = st.arr_actual_utc || st.arr_estimated_utc;
+  if (!depT || !arrT || arrT <= depT) return false;
+  const miles = haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon);
+  const minPossibleSec = (miles / 680) * 3600;
+  return miles > 150 && (arrT - depT) < minPossibleSec * 0.65;
 }
 
 async function fetchFlightStatus(flightIata, legKey) {
@@ -872,7 +882,9 @@ async function load(force = false) {
         }
       } else {
         let airMem = loadAirborneMem(cfKey);
-        if (!airMem && flightStatus && (flightStatus.status === "en-route" || flightStatus.status === "active")) {
+        const gateReturn = isGateReturnStatus(flightStatus, oInfo, dInfo);
+        const isNoAdsbOrigin = Boolean(origCode && NO_ADSB_AIRPORTS.has(origCode));
+        if (!gateReturn && !airMem && isNoAdsbOrigin && flightStatus && (flightStatus.status === "en-route" || flightStatus.status === "active")) {
           saveAirborneMem(cfKey, { lat: oInfo.lat, lon: oInfo.lon, distD: haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon), source: "status", dep_actual_utc: depUtc, arr_est_utc: arrUtc });
           airMem = loadAirborneMem(cfKey);
         }
@@ -880,6 +892,10 @@ async function load(force = false) {
         if (flightStatus && flightStatus.status === "cancelled") {
           headline = `Flight Cancelled: ${cLeg.flight} → ${cLeg.dest}`;
           subline = `Reported cancelled`;
+        } else if (gateReturn) {
+          flightStatus = { ...flightStatus, status: "gate_return" };
+          headline = `Gate Return: ${cLeg.flight}${origCode ? ` (${origCode} → ${cLeg.dest})` : ` → ${cLeg.dest}`}`;
+          subline = `Returned to the gate${origCode ? ` in ${oInfo.city}` : ""} • Waiting for new departure`;
         } else if (flightStatus && flightStatus.status === "landed") {
           sawNearDest = true;
           headline = `Landed at ${cLeg.dest}: ${cLeg.flight}`;
@@ -964,11 +980,15 @@ async function load(force = false) {
               sawNearDest = (lastSeenNearDest.key === legKey);
 
               // Fallback-only flight-status check (AirLabs via Worker, max once/15m) if not yet confirmed airborne
+              let gateReturn = false;
               if (!sawNearDest && !airMem && (isNoAdsbOrigin || secsPastDep >= 900)) {
                 const st = await fetchFlightStatus(leg.flight, legKey);
                 if (st && st.enabled) {
                   flightStatus = st;
-                  if (st.status === "en-route" || st.status === "active") {
+                  gateReturn = isGateReturnStatus(st, oInfo, dInfo);
+                  if (gateReturn) {
+                    flightStatus = { ...st, status: "gate_return" };
+                  } else if (isNoAdsbOrigin && (st.status === "en-route" || st.status === "active")) {
                     const depTs = st.dep_actual_utc || leg.dep_utc;
                     saveAirborneMem(legKey, { lat: oInfo.lat, lon: oInfo.lon, distD: haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon), source: "status", dep_actual_utc: depTs, arr_est_utc: st.arr_estimated_utc || leg.arr_utc });
                     airMem = loadAirborneMem(legKey);
@@ -978,12 +998,15 @@ async function load(force = false) {
 
               const secsToArr = leg.arr_utc - nowSec;
               const schedFrac = secsPastDep / legDurSec;
-              const confirmedAirborneFar = Boolean(airMem && (airMem.distD == null || airMem.distD > 50));
-              earlyArrivalLikely = sawNearDest || (!confirmedAirborneFar && (secsToArr <= 2100 || (legDurSec <= 7200 && schedFrac >= 0.85)));
+              const confirmedAirborneFar = Boolean(!gateReturn && airMem && (airMem.distD == null || airMem.distD > 50));
+              earlyArrivalLikely = sawNearDest || (!gateReturn && !confirmedAirborneFar && (secsToArr <= 2100 || (legDurSec <= 7200 && schedFrac >= 0.85)));
 
               if (flightStatus && flightStatus.status === "cancelled") {
                 headline = `Flight Cancelled: ${leg.flight} (${leg.origin} → ${leg.dest})`;
                 subline = `Reported cancelled • Check with ${getPersona().subjectLower} for updates`;
+              } else if (gateReturn) {
+                headline = `Gate Return: ${leg.flight} (${leg.origin} → ${leg.dest})`;
+                subline = `Returned to the gate in ${oInfo.city} • Waiting for new departure`;
               } else if (flightStatus && flightStatus.status === "landed") {
                 sawNearDest = true;
                 headline = `Landed at ${leg.dest}: ${leg.flight}`;
@@ -1377,6 +1400,10 @@ function renderAll(d, force) {
       emoji.textContent = "🛑✈️";
       head.textContent = `${P.poss} flight to ${shortCity(d.active_leg.dest_city)} was cancelled`;
       sub.textContent = `Flight ${d.active_leg.flight} • Waiting for new trip plans!`;
+    } else if (d.flight_status && d.flight_status.status === "gate_return") {
+      emoji.textContent = "🔧🛫";
+      head.textContent = `${P.poss} flight returned to the gate!`;
+      sub.textContent = `Flight ${d.active_leg.flight} • Back at ${d.active_leg.origin !== "LIVE" ? shortCity(d.active_leg.origin_city) : "the gate"} waiting for a new departure`;
     } else if (d.saw_near_dest) {
       emoji.textContent = "🛬✨";
       head.textContent = `${P.subject} just landed in ${shortCity(d.active_leg.dest_city)}!`;
