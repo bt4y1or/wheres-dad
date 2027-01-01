@@ -41,12 +41,18 @@ function formatNow(tz) {
 }
 
 function defaultState() {
-  return { dad_note: null, kid_note: null, waves: { count: 0, last_wave_at: null } };
+  return { dad_note: null, kid_note: null, custom_flight: null, waves: { count: 0, last_wave_at: null } };
 }
 
 async function getState(env, fid, registerIfNew = false) {
   const row = await env.DB.prepare("SELECT state FROM families WHERE fid = ?").bind(fid).first();
-  if (row && row.state) return { ...defaultState(), ...JSON.parse(row.state) };
+  if (row && row.state) {
+    const st = { ...defaultState(), ...JSON.parse(row.state) };
+    if (st.custom_flight && st.custom_flight.expires_at && (Date.now() / 1000) > st.custom_flight.expires_at) {
+      st.custom_flight = null;
+    }
+    return st;
+  }
   const st = defaultState();
   if (registerIfNew) {
     await env.DB.prepare("INSERT OR IGNORE INTO families (fid, state) VALUES (?, ?)").bind(fid, JSON.stringify(st)).run();
@@ -158,6 +164,8 @@ export default {
         const payload = resp ? {
           enabled: true,
           status: resp.status || "unknown",
+          dep_iata: resp.dep_iata || null,
+          arr_iata: resp.arr_iata || null,
           dep_delayed: resp.dep_delayed || 0,
           dep_estimated_utc: resp.dep_estimated_ts || null,
           dep_actual_utc: resp.dep_actual_ts || null,
@@ -275,6 +283,19 @@ export default {
       st.waves = { count: 0, last_wave_at: null };
       await putState(env, fid, st);
       return json({ ok: true, ...st.waves });
+    }
+
+    if (path === "/custom-flight" && request.method === "POST") {
+      if (!validFid(fid)) return json({ error: "Invalid family id" }, 400);
+      const body = await request.json().catch(() => ({}));
+      const data = String(body.data || "").trim().slice(0, 1200);
+      const tz = typeof body.tz === "string" ? body.tz : "America/New_York";
+      const nowSec = Math.floor(Date.now() / 1000);
+      const exp = Math.min(nowSec + 16 * 3600, Number(body.expires_at) || (nowSec + 16 * 3600));
+      const st = await getState(env, fid);
+      st.custom_flight = data ? { data, updated_at: formatNow(tz), expires_at: exp } : null;
+      await putState(env, fid, st);
+      return json({ ok: true, custom_flight: st.custom_flight });
     }
 
     return json({ error: "Not found" }, 404);

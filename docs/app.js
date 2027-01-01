@@ -728,6 +728,34 @@ async function decryptNoteObj(note) {
   return { ...note, text: plain, encrypted: note.text.startsWith("enc:v1:") };
 }
 
+function parseFlightCallsign(raw) {
+  let clean = String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!clean) return null;
+  if (/^\d{1,5}$/.test(clean)) clean = "DL" + clean;
+  const icaoMap = { DL: "DAL", AA: "AAL", UA: "UAL", WN: "SWA", AS: "ASA", B6: "JBU", NK: "NKS", F9: "FFT", AC: "ACA", BA: "BAW", AF: "AFR", KL: "KLM", LH: "DLH", VS: "VIR", KE: "KAL", JL: "JAL", NH: "ANA" };
+  const m2 = clean.match(/^([A-Z]{2})(\d{1,5})$/);
+  if (m2) return { flight: clean, callsign: (icaoMap[m2[1]] || m2[1]) + m2[2] };
+  const m3 = clean.match(/^([A-Z]{3})(\d{1,5})$/);
+  if (m3) return { flight: clean, callsign: clean };
+  return null;
+}
+
+async function decryptCustomFlight(cf) {
+  if (!cf || !cf.data) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (cf.expires_at && nowSec > cf.expires_at) return null;
+  try {
+    const plain = await decryptNoteText(cf.data);
+    if (!plain || plain.startsWith("🔒")) return null;
+    const obj = JSON.parse(plain);
+    if (!obj || !obj.callsign || !obj.dest) return null;
+    if (obj.expires_utc && nowSec > obj.expires_utc) return null;
+    return { ...obj, updated_at: cf.updated_at || null };
+  } catch {
+    return null;
+  }
+}
+
 let kvCache = { ts: 0, fid: null, data: null };
 const KV_CACHE_TTL_MS = 150 * 1000; // 2.5 min between background /state (KV) checks
 
@@ -753,15 +781,22 @@ async function load(force = false) {
   const btn = document.getElementById("btnRef");
   btn.disabled = true;
   try {
-    // 1. Fetch & parse ICS (15m cache unless force)
-    if (force || !icsCache.events.length || Date.now() - icsCache.ts > 900000) {
-      const icsRes = await fetch(`${WORKER_URL}/ics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: cfg.icalUrl }) });
-      if (!icsRes.ok) throw new Error("Could not load calendar (" + icsRes.status + ")");
-      const icsText = await icsRes.text();
-      icsCache = { ts: Date.now(), events: parseIcs(icsText) };
-    }
+    // 1. Fetch & parse ICS (15m cache unless force) + family state in parallel
+    const icsPromise = (force || !icsCache.events.length || Date.now() - icsCache.ts > 900000)
+      ? fetch(`${WORKER_URL}/ics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: cfg.icalUrl }) })
+          .then(async r => { if (!r.ok) throw new Error("Could not load calendar (" + r.status + ")"); return r.text(); })
+          .then(txt => { icsCache = { ts: Date.now(), events: parseIcs(txt) }; })
+      : Promise.resolve();
+    const [, kvState] = await Promise.all([icsPromise, fetchKvState(force)]);
     const events = icsCache.events;
     const nowSec = Math.floor(Date.now() / 1000);
+    let customFlight = await decryptCustomFlight(kvState ? kvState.custom_flight : null);
+    if (customFlight) {
+      const cfKey = `${customFlight.callsign}:${customFlight.created_utc}`;
+      if (lastSeenNearDest.key === cfKey && (nowSec - lastSeenNearDest.ts) > 1800) {
+        customFlight = null; // Auto-expired 30m after landing
+      }
+    }
 
     // 2. Determine active trip & status
     let activeTrip = events.find(ev => ev.kind === "trip" && (ev.start_utc - 3600) <= nowSec && nowSec <= (ev.end_utc + 3600)) || null;
@@ -771,7 +806,98 @@ async function load(force = false) {
     let earlyArrivalLikely = false, sawNearDest = false, isOceanicEstimated = false;
     let homeEta = "Home now", sleeps = 0;
 
-    if (activeTrip && activeTrip.legs.length) {
+    if (customFlight) {
+      const dInfo = airportInfo(customFlight.dest);
+      const cfKey = `${customFlight.callsign}:${customFlight.created_utc}`;
+      const adsb = await fetchAdsb(customFlight.callsign);
+      let origCode = customFlight.orig || "";
+      let depUtc = customFlight.created_utc - 600;
+      let arrUtc = customFlight.created_utc + 14400;
+      if (!adsb) {
+        const st = await fetchFlightStatus(customFlight.flight, cfKey);
+        if (st && st.enabled) {
+          flightStatus = st;
+          if (!origCode && st.dep_iata) origCode = st.dep_iata;
+          if (st.dep_actual_utc || st.dep_estimated_utc) depUtc = st.dep_actual_utc || st.dep_estimated_utc;
+          if (st.arr_estimated_utc || st.arr_actual_utc) arrUtc = st.arr_estimated_utc || st.arr_actual_utc;
+        }
+      }
+      const oInfo = origCode ? airportInfo(origCode) : (adsb ? { city: "En Route", lat: adsb.lat, lon: adsb.lon, tz: cfg.homeTz } : airportInfo(cfg.homeIata));
+      const cLeg = {
+        flight: customFlight.flight, callsign: customFlight.callsign, deadhead: false, custom: true,
+        origin: origCode || "LIVE", origin_city: oInfo.city, dest: customFlight.dest, dest_city: dInfo.city,
+        aircraft: "", dep_utc: depUtc, arr_utc: arrUtc,
+        dep_time_home: fmtInTz(depUtc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }),
+        arr_time_home: fmtInTz(arrUtc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }),
+        date_str: fmtInTz(nowSec, cfg.homeTz, { weekday: "short", month: "short", day: "numeric" }),
+      };
+      statusMode = "inflight"; activeLeg = cLeg; liveAdsb = adsb;
+      currentIata = customFlight.dest; currentCity = dInfo.city; currentLat = dInfo.lat; currentLon = dInfo.lon; dadTz = dInfo.tz;
+      homeEta = `Custom flight ${cLeg.flight} → ${cLeg.dest}`;
+      sleeps = 0;
+      if (adsb) {
+        const distO = haversineMiles(adsb.lat, adsb.lon, oInfo.lat, oInfo.lon);
+        const distD = haversineMiles(adsb.lat, adsb.lon, dInfo.lat, dInfo.lon);
+        if (distD <= 20 || (adsb.on_ground && distD < distO)) lastSeenNearDest = { key: cfKey, ts: nowSec };
+        if (!adsb.on_ground && ((adsb.alt_ft != null && adsb.alt_ft >= 3000) || distD > 25)) {
+          saveAirborneMem(cfKey, { lat: adsb.lat, lon: adsb.lon, alt_ft: adsb.alt_ft, gs_kt: adsb.gs_kt, distD, source: "adsb" });
+        }
+        if (adsb.on_ground) {
+          const mph = adsb.gs_kt ? Math.round(adsb.gs_kt * 1.15078) : 0;
+          if (!origCode || distD < distO) {
+            headline = `Landed at ${cLeg.dest}: ${cLeg.flight}`;
+            subline = mph >= 50 ? `Landing rollout (${mph} mph) in ${dInfo.city}` : `Taxiing to the gate in ${dInfo.city}`;
+          } else {
+            headline = mph >= 50 ? `Taking off from ${cLeg.origin}: ${cLeg.flight} → ${cLeg.dest}` : `Taxiing at ${cLeg.origin}: ${cLeg.flight} → ${cLeg.dest}`;
+            subline = mph >= 50 ? `Takeoff roll (${mph} mph) in ${oInfo.city}` : `On the ground in ${oInfo.city} • Waiting for takeoff`;
+          }
+        } else {
+          headline = `In Flight: ${cLeg.flight}${origCode ? ` (${origCode} → ${cLeg.dest})` : ` → ${cLeg.dest}`}`;
+          subline = `Live radar (unscheduled flight) • Flying to ${dInfo.city}`;
+        }
+      } else {
+        let airMem = loadAirborneMem(cfKey);
+        if (!airMem && flightStatus && (flightStatus.status === "en-route" || flightStatus.status === "active")) {
+          saveAirborneMem(cfKey, { lat: oInfo.lat, lon: oInfo.lon, distD: haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon), source: "status", dep_actual_utc: depUtc, arr_est_utc: arrUtc });
+          airMem = loadAirborneMem(cfKey);
+        }
+        sawNearDest = (lastSeenNearDest.key === cfKey);
+        if (flightStatus && flightStatus.status === "cancelled") {
+          headline = `Flight Cancelled: ${cLeg.flight} → ${cLeg.dest}`;
+          subline = `Reported cancelled`;
+        } else if (flightStatus && flightStatus.status === "landed") {
+          sawNearDest = true;
+          headline = `Landed at ${cLeg.dest}: ${cLeg.flight}`;
+          subline = `Confirmed landed in ${dInfo.city}`;
+        } else if (sawNearDest) {
+          headline = `Landed at ${cLeg.dest}: ${cLeg.flight}`;
+          subline = `Tracked approach into ${dInfo.city} • At or heading to the gate`;
+        } else if (airMem && (airMem.distD == null || airMem.distD > 50)) {
+          isOceanicEstimated = true;
+          const refLat = airMem.lat != null ? airMem.lat : oInfo.lat;
+          const refLon = airMem.lon != null ? airMem.lon : oInfo.lon;
+          const refTs = airMem.source === "adsb" ? airMem.ts : (airMem.dep_actual_utc || depUtc);
+          const targetArr = airMem.arr_est_utc || arrUtc;
+          const frac = Math.max(0.02, Math.min(0.95, (nowSec - refTs) / Math.max(300, targetArr - refTs)));
+          const [eLat, eLon] = greatCirclePoint(refLat, refLon, dInfo.lat, dInfo.lon, frac);
+          const eHeading = bearingDeg(eLat, eLon, dInfo.lat, dInfo.lon);
+          estimatedPos = {
+            lat: eLat, lon: eLon, heading: eHeading, pct: Math.round(frac * 100),
+            mins_left: Math.max(1, Math.round((targetArr - nowSec) / 60)), reason: "oceanic",
+            last_live_str: airMem.source === "adsb" ? fmtInTz(airMem.ts, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }) : null,
+          };
+          headline = `In Flight (Estimated): ${cLeg.flight} → ${cLeg.dest}`;
+          subline = `Out of terrestrial ADS-B range • Live radar resumes near ${cLeg.dest}`;
+        } else if (flightStatus && (flightStatus.status === "delayed" || (flightStatus.dep_delayed && flightStatus.dep_delayed >= 15))) {
+          const estDep = flightStatus.dep_estimated_utc ? fmtInTz(flightStatus.dep_estimated_utc, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }) : null;
+          headline = `Delayed: ${cLeg.flight} → ${cLeg.dest}`;
+          subline = estDep ? `Estimated departure ${estDep}` : `Delayed • Waiting for takeoff`;
+        } else {
+          headline = `Tracking: ${cLeg.flight} → ${cLeg.dest}`;
+          subline = `Waiting for live radar signal for ${cLeg.callsign}…`;
+        }
+      }
+    } else if (activeTrip && activeTrip.legs.length) {
       const legs = activeTrip.legs;
       const lastLeg = legs[legs.length - 1];
       const todayYmd = ymdInTz(nowSec, cfg.homeTz);
@@ -966,14 +1092,15 @@ async function load(force = false) {
       flightProgress = { phase: "estimated", pct: estimatedPos.pct, mins_left: estimatedPos.mins_left, origin: activeLeg.origin, dest: activeLeg.dest };
     }
 
-    // 5. Parallel fetch: Weather + KV state (Notes & Waves)
-    const [wHome, wDad, kvState] = await Promise.all([
+    // 5. Parallel fetch: Weather (kvState already loaded in step 1)
+    const [wHome, wDad] = await Promise.all([
       fetchWeather(cfg.homeLat, cfg.homeLon),
       statusMode === "home" ? Promise.resolve(null) : fetchWeather(currentLat, currentLon),
-      fetchKvState(force),
     ]);
 
-    const mapTrip = activeTrip || events.find(ev => ev.kind === "trip" && ev.start_utc > nowSec) || null;
+    const mapTrip = customFlight && activeLeg
+      ? { summary: `Custom Flight: ${activeLeg.flight}`, kind: "trip", legs: [activeLeg], layovers: [] }
+      : (activeTrip || events.find(ev => ev.kind === "trip" && ev.start_utc > nowSec) || null);
     const cityFacts = [];
     const seenFact = new Set();
     const addCityFact = (iata, role) => {
@@ -1011,6 +1138,7 @@ async function load(force = false) {
       current_iata: currentIata, current_city: currentCity, current_lat: currentLat, current_lon: currentLon,
       dad_sky_phase: dadSkyPhase, dad_local_time: dadLocalTime, dad_sleeping: dadSleeping,
       active_leg: activeLeg, next_leg: nextLeg, current_layover: currentLayover, live_adsb: liveAdsb,
+      custom_flight: customFlight,
       estimated_pos: estimatedPos, flight_status: flightStatus, is_oceanic_estimated: isOceanicEstimated,
       early_arrival_likely: earlyArrivalLikely, saw_near_dest: sawNearDest, flight_progress: flightProgress,
       weather_home: wHome, weather_dad: statusMode === "home" ? wHome : (wDad || wHome),
@@ -1363,6 +1491,23 @@ function renderAll(d, force) {
   document.getElementById("parentWaveCount").textContent = `${waves} ${waves === 1 ? "wave" : "waves"}`;
   document.getElementById("parentWaveLast").textContent = d.waves && d.waves.last_wave_at ? `(last: ${d.waves.last_wave_at})` : "";
 
+  // Custom unscheduled flight UI sync
+  const cfStatus = document.getElementById("cfStatus");
+  const cfClearBtn = document.getElementById("cfClearBtn");
+  if (cfStatus && cfClearBtn) {
+    if (d.custom_flight) {
+      cfClearBtn.classList.remove("hidden");
+      cfStatus.textContent = `📡 Active: ${d.custom_flight.flight}${d.custom_flight.orig ? ` (${d.custom_flight.orig} → ${d.custom_flight.dest})` : ` → ${d.custom_flight.dest}`} • Synced to Kids View`;
+      const fInp = document.getElementById("cfFlight"), dInp = document.getElementById("cfDest"), oInp = document.getElementById("cfOrig");
+      if (document.activeElement !== fInp) fInp.value = d.custom_flight.flight;
+      if (document.activeElement !== dInp) dInp.value = d.custom_flight.dest;
+      if (document.activeElement !== oInp) oInp.value = d.custom_flight.orig || "";
+    } else {
+      cfClearBtn.classList.add("hidden");
+      if (cfStatus.textContent.startsWith("📡 Active:")) cfStatus.textContent = "";
+    }
+  }
+
   document.getElementById("pTripTitle").textContent = d.map_trip ? `Trip: ${d.map_trip.summary}` : "No Active Trip";
   document.getElementById("pLegsList").innerHTML = (d.map_trip ? d.map_trip.legs : []).map(l => `
     <div class="leg-item">
@@ -1388,17 +1533,22 @@ function renderAll(d, force) {
   if (d.map_trip) {
     const nowSec = Math.floor(Date.now() / 1000);
     for (const l of d.map_trip.legs) {
-      const o = airportInfo(l.origin), dst = airportInfo(l.dest);
+      const o = l.origin === "LIVE" ? (d.live_adsb ? { city: "Live", lat: d.live_adsb.lat, lon: d.live_adsb.lon } : null) : airportInfo(l.origin);
+      const dst = airportInfo(l.dest);
       const isAct = d.active_leg && d.active_leg.flight === l.flight && d.active_leg.dep_utc === l.dep_utc;
       const isDone = l.arr_utc < nowSec;
-      const arcPts = greatCircleArc(o.lat, o.lon, dst.lat, dst.lon, 32);
-      L.polyline(arcPts, {
-        color: isAct ? "#0284c7" : (isDone ? "#16a34a" : "#f97316"),
-        weight: isAct ? 5 : 3.5, dashArray: isDone ? null : "8,8", opacity: 0.9
-      }).addTo(layerGroup);
-      bounds.push([o.lat, o.lon], [dst.lat, dst.lon]);
+      if (o) {
+        const arcPts = greatCircleArc(o.lat, o.lon, dst.lat, dst.lon, 32);
+        L.polyline(arcPts, {
+          color: isAct ? "#0284c7" : (isDone ? "#16a34a" : "#f97316"),
+          weight: isAct ? 5 : 3.5, dashArray: isDone ? null : "8,8", opacity: 0.9
+        }).addTo(layerGroup);
+        bounds.push([o.lat, o.lon], [dst.lat, dst.lon]);
+      } else {
+        bounds.push([dst.lat, dst.lon]);
+      }
       for (const [code, info] of [[l.origin, o], [l.dest, dst]]) {
-        if (drawn.has(code)) continue;
+        if (!info || code === "LIVE" || drawn.has(code)) continue;
         drawn.add(code);
         L.circleMarker([info.lat, info.lon], { radius: 7, color: "#fff", weight: 2, fillColor: code === d.current_iata ? "#f59e0b" : "#0284c7", fillOpacity: 1 })
           .bindTooltip(code, { permanent: true, direction: "top", offset: [0, -8] })
@@ -1634,6 +1784,53 @@ async function resetWaves() {
   if (!familyId) return;
   const r = await fetch(`${WORKER_URL}/wave/reset?fid=${familyId}`, { method: "POST" });
   if (r.ok) { kvCache.ts = 0; serverWaves = 0; pendingWaves = 0; waves = 0; if (waveFlushTimer) { clearTimeout(waveFlushTimer); waveFlushTimer = null; } renderWaveCount(); document.getElementById("parentWaveCount").textContent = "0 waves"; document.getElementById("parentWaveLast").textContent = ""; }
+}
+
+async function saveCustomFlight() {
+  if (!familyId) return;
+  const statusEl = document.getElementById("cfStatus");
+  const parsed = parseFlightCallsign(document.getElementById("cfFlight").value);
+  const dest = document.getElementById("cfDest").value.trim().toUpperCase().replace(/[^A-Z]/g, "");
+  const orig = document.getElementById("cfOrig").value.trim().toUpperCase().replace(/[^A-Z]/g, "");
+  if (!parsed) { statusEl.textContent = "⚠️ Enter a flight # (e.g. DL777 or 777)."; return; }
+  if (dest.length !== 3) { statusEl.textContent = "⚠️ Enter a 3-letter destination airport (e.g. ATL)."; return; }
+  if (orig && orig.length !== 3) { statusEl.textContent = "⚠️ Origin must be a 3-letter airport code (or leave blank)."; return; }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + 16 * 3600;
+  const payloadObj = { flight: parsed.flight, callsign: parsed.callsign, dest, orig: orig || "", created_utc: nowSec, expires_utc: expSec };
+  statusEl.textContent = "Encrypting & starting live tracking...";
+  const enc = await encryptNoteText(JSON.stringify(payloadObj));
+  const r = await fetch(`${WORKER_URL}/custom-flight?fid=${familyId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data: enc, expires_at: expSec, tz: cfg.homeTz }),
+  });
+  if (r.ok) {
+    kvCache.ts = 0;
+    hasFitBounds = false;
+    load(true);
+  } else {
+    statusEl.textContent = "⚠️ Could not save custom flight.";
+  }
+}
+
+async function clearCustomFlight() {
+  if (!familyId) return;
+  const r = await fetch(`${WORKER_URL}/custom-flight?fid=${familyId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data: "", tz: cfg.homeTz }),
+  });
+  if (r.ok) {
+    document.getElementById("cfFlight").value = "";
+    document.getElementById("cfDest").value = "";
+    document.getElementById("cfOrig").value = "";
+    document.getElementById("cfStatus").textContent = "Cleared — back to MiCrew schedule.";
+    setTimeout(() => { const el = document.getElementById("cfStatus"); if (el && el.textContent.startsWith("Cleared")) el.textContent = ""; }, 2500);
+    kvCache.ts = 0;
+    hasFitBounds = false;
+    load(true);
+  }
 }
 
 function applyHereWeather() {

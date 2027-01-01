@@ -396,6 +396,19 @@
       </div>
     </div>
 
+    <div class="p-card">
+      <div style="font-weight:700;font-size:0.95rem;">✈️ Track an Unscheduled Flight <span style="font-size:0.75rem;color:#94a3b8;font-weight:600;margin-left:6px;">🔒 Syncs to Kids View</span></div>
+      <div style="font-size:0.78rem;color:#94a3b8;margin-top:3px;">For reroutes, jumpseats, or testing a live flight not on your calendar. Auto-clears after landing.</div>
+      <div class="note-row" style="margin-top:8px;">
+        <input id="cfFlight" type="text" maxlength="10" placeholder="Flight # (e.g. DL777)" style="flex:1.2;min-width:120px;text-transform:uppercase;"/>
+        <input id="cfDest" type="text" maxlength="4" placeholder="Dest (e.g. ATL)" style="flex:0.9;min-width:95px;text-transform:uppercase;"/>
+        <input id="cfOrig" type="text" maxlength="4" placeholder="Origin (opt)" style="flex:0.9;min-width:95px;text-transform:uppercase;"/>
+        <button onclick="saveCustomFlight()">Track Live</button>
+        <button id="cfClearBtn" class="ghost hidden" onclick="clearCustomFlight()">Clear</button>
+      </div>
+      <div id="cfStatus" style="font-size:0.8rem;color:#38bdf8;margin-top:6px;font-weight:600;"></div>
+    </div>
+
     <div id="mapSlotParent"></div>
 
     <div class="p-card">
