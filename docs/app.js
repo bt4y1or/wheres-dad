@@ -658,6 +658,7 @@ function computePassport(events, nowSec, filterYear = null) {
     total_legs: totalLegs, total_miles: Math.round(totalMiles),
     earth_laps: Number((totalMiles / 24901).toFixed(2)),
     moon_pct: Number(((totalMiles / 238855) * 100).toFixed(1)),
+    moon_trips: Number((totalMiles / 238855).toFixed(2)),
     cities_count: citiesDetail.length, states_count: statesDetail.length,
     intl_count: intlDetail.length, countries_count: countriesDetail.length,
     states: Object.keys(stateMap).sort(), cities_detail: citiesDetail, states_detail: statesDetail,
@@ -1216,8 +1217,11 @@ function renderPassport(d) {
     document.getElementById("pCities").textContent = p.cities_count;
     document.getElementById("pStates").textContent = p.states_count;
     document.getElementById("pIntl").textContent = p.intl_count || 0;
+    const moonTxt = p.moon_pct >= 100
+      ? `${p.moon_trips ?? Number((p.total_miles / 238855).toFixed(2))}x to the Moon!`
+      : `${p.moon_pct}% of the way to the Moon!`;
     document.getElementById("pMoon").textContent = p.total_miles > 0
-      ? `🌍 That's ${p.earth_laps}x around the Earth — and ${p.moon_pct}% of the way to the Moon! 🚀`
+      ? `🌍 That's ${p.earth_laps}x around the Earth — and ${moonTxt} 🚀`
       : `✈️ No flights logged yet for ${yr} — stay tuned!`;
 
     // Cities & States subviews
