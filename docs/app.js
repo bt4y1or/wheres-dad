@@ -298,6 +298,17 @@ function airportInfo(iata) {
   return { city: iata, lat: cfg.homeLat, lon: cfg.homeLon, tz: cfg.homeTz };
 }
 
+function nearestAirportCode(lat, lon, maxMiles = 25) {
+  if (!window.AIRPORTS || lat == null || lon == null) return "";
+  let best = "", bestD = maxMiles;
+  for (const [code, info] of Object.entries(window.AIRPORTS)) {
+    if (!info || info.lat == null || info.lon == null) continue;
+    const d = haversineMiles(lat, lon, info.lat, info.lon);
+    if (d < bestD) { bestD = d; best = code; }
+  }
+  return best;
+}
+
 function haversineMiles(lat1, lon1, lat2, lon2) {
   const R = 3958.8;
   const toRad = d => d * Math.PI / 180;
@@ -836,6 +847,10 @@ async function load(force = false) {
       const cfKey = `${customFlight.callsign}:${customFlight.created_utc}`;
       const adsb = await fetchAdsb(customFlight.callsign);
       let origCode = customFlight.orig || "";
+      if (!origCode && adsb && adsb.lat != null && adsb.on_ground) {
+        const near = nearestAirportCode(adsb.lat, adsb.lon, 25);
+        if (near && near !== customFlight.dest) origCode = near;
+      }
       let depUtc = customFlight.created_utc - 600;
       let arrUtc = customFlight.created_utc + 14400;
       if (!adsb) {
@@ -1381,10 +1396,11 @@ function renderAll(d, force) {
     const fp = d.flight_progress;
     if (fp && fp.phase === "taxi_out") {
       const gMph = d.live_adsb && d.live_adsb.gs_kt ? Math.round(d.live_adsb.gs_kt * 1.15078) : 0;
+      const hasOrig = d.active_leg.origin && d.active_leg.origin !== "LIVE";
       emoji.textContent = "🛫";
       head.textContent = gMph >= 50
-        ? `${P.subject} is taking off from ${shortCity(d.active_leg.origin_city)}!`
-        : `${P.subject} is taxiing at ${shortCity(d.active_leg.origin_city)}!`;
+        ? (hasOrig ? `${P.subject} is taking off from ${shortCity(d.active_leg.origin_city)}!` : `${P.subject} is taking off!`)
+        : (hasOrig ? `${P.subject} is taxiing at ${shortCity(d.active_leg.origin_city)}!` : `${P.subject} is taxiing for takeoff!`);
       sub.textContent = gMph >= 50
         ? `Flight ${d.active_leg.flight} to ${shortCity(d.active_leg.dest_city)} • Rolling down the runway!`
         : `Flight ${d.active_leg.flight} to ${shortCity(d.active_leg.dest_city)} • Waiting for takeoff!`;
@@ -1449,7 +1465,7 @@ function renderAll(d, force) {
       document.getElementById("progTo").textContent = fp.dest;
       document.getElementById("progFill").style.width = fp.pct + "%";
       document.getElementById("progPlane").style.left = fp.pct + "%";
-      if (fp.phase === "taxi_out") document.getElementById("progMeta").textContent = `Taxiing at ${fp.origin} • Waiting for takeoff!`;
+      if (fp.phase === "taxi_out") document.getElementById("progMeta").textContent = fp.origin && fp.origin !== "LIVE" ? `Taxiing at ${fp.origin} • Waiting for takeoff!` : `Taxiing • Waiting for takeoff!`;
       else if (fp.phase === "taxi_in") document.getElementById("progMeta").textContent = `Landed at ${fp.dest} • Taxiing to the gate!`;
       else if (fp.phase === "estimated") {
         const hrs = Math.floor((fp.mins_left || 0) / 60), mins = (fp.mins_left || 0) % 60;
