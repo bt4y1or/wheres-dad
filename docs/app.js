@@ -1038,8 +1038,11 @@ async function load(force = false) {
         if (st && st.enabled) {
           flightStatus = st;
           if (!origCode && st.dep_iata) origCode = st.dep_iata;
-          if (st.dep_actual_utc || st.dep_estimated_utc) depUtc = st.dep_actual_utc || st.dep_estimated_utc;
-          if (st.arr_estimated_utc || st.arr_actual_utc) statusArrUtc = st.arr_estimated_utc || st.arr_actual_utc;
+          const stDep = st.dep_actual_utc || st.dep_estimated_utc;
+          const stArr = st.arr_estimated_utc || st.arr_actual_utc;
+          const stEnRoute = (st.status === "en-route" || st.status === "active");
+          if (stDep && (!stEnRoute || stDep <= nowSec + 1800)) depUtc = stDep;
+          if (stArr && (!stEnRoute || (stArr > depUtc && (stArr - depUtc) <= 22 * 3600))) statusArrUtc = stArr;
         }
       }
       const oInfo = origCode ? airportInfo(origCode) : (adsb ? { city: "En Route", lat: adsb.lat, lon: adsb.lon, tz: cfg.homeTz } : airportInfo(cfg.homeIata));
@@ -1769,7 +1772,7 @@ function renderAll(d, force) {
       <div><strong>${u.summary}</strong><div class="leg-meta">${u.start_str}${u.end_str !== u.start_str ? " – " + u.end_str : ""}${u.leg_count ? " • " + u.leg_count + " legs" : ""}</div></div>
       <div class="leg-meta">${u.kind.toUpperCase()}</div>
     </div>`).join("") || '<div class="leg-meta">Nothing scheduled.</div>';
-  document.getElementById("pFooter").textContent = `Updated ${d.updated_at} • Auto-refreshes every 5s near airports / 15s in cruise (60s on ground) • Live ADS-B via adsb.lol / adsb.fi`;
+  document.getElementById("pFooter").textContent = `Updated ${d.updated_at} • v30 • Auto-refreshes every 5s near airports / 15s in cruise (60s on ground) • Live ADS-B via adsb.lol / adsb.fi`;
 
   // Map
   const mapWrap = document.getElementById("mapWrap");
