@@ -8,6 +8,8 @@ const ADSB_CACHE = new Map();
 const ADSB_CACHE_TTL_MS = 8000;
 const STATUS_CACHE = new Map();
 const STATUS_CACHE_TTL_MS = 15 * 60 * 1000;
+const LAST_FIX_WRITE_TS = new Map();
+const LAST_FIX_WRITE_INTERVAL_MS = 5 * 60 * 1000; // max 1 D1 write per callsign per 5 min
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -115,6 +117,18 @@ export default {
             const d = await r.json();
             if (d && Array.isArray(d.ac) && d.ac.length > 0) {
               const payload = { ac: d.ac, source: u.includes("adsb.lol") ? "adsb.lol" : "adsb.fi" };
+              // Persist airborne fix to D1 at most once every 5 min so fresh tabs opened mid-ocean share last live position
+              const ac0 = d.ac[0];
+              const isAirborne = ac0 && ac0.lat != null && ac0.lon != null && ac0.alt_baro !== "ground" && Number(ac0.alt_baro) >= 3000;
+              if (isAirborne && (now - (LAST_FIX_WRITE_TS.get(cs) || 0)) >= LAST_FIX_WRITE_INTERVAL_MS) {
+                LAST_FIX_WRITE_TS.set(cs, now);
+                if (LAST_FIX_WRITE_TS.size > 500) LAST_FIX_WRITE_TS.clear();
+                try {
+                  await env.DB.prepare(
+                    "INSERT INTO last_fix (callsign, lat, lon, alt_ft, gs_kt, ts) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(callsign) DO UPDATE SET lat=excluded.lat, lon=excluded.lon, alt_ft=excluded.alt_ft, gs_kt=excluded.gs_kt, ts=excluded.ts"
+                  ).bind(cs, Number(ac0.lat), Number(ac0.lon), Number(ac0.alt_baro) || null, ac0.gs != null ? Number(ac0.gs) : null, Math.floor(now / 1000)).run();
+                } catch {}
+              }
               pruneAdsbCache(now);
               ADSB_CACHE.set(cs, { exp: now + ADSB_CACHE_TTL_MS, payload });
               return json(payload, 200, {
@@ -129,7 +143,14 @@ export default {
           upstreamLimited = true;
         }
       }
-      const emptyPayload = { ac: [], source: "none", upstream_limited: upstreamLimited };
+      let lastFix = null;
+      try {
+        const row = await env.DB.prepare("SELECT lat, lon, alt_ft, gs_kt, ts FROM last_fix WHERE callsign = ?").bind(cs).first();
+        if (row && (Math.floor(now / 1000) - row.ts) <= 16 * 3600) {
+          lastFix = { lat: row.lat, lon: row.lon, alt_ft: row.alt_ft, gs_kt: row.gs_kt, ts: row.ts };
+        }
+      } catch {}
+      const emptyPayload = { ac: [], source: "none", upstream_limited: upstreamLimited, last_fix: lastFix };
       if (!upstreamLimited) {
         pruneAdsbCache(now);
         ADSB_CACHE.set(cs, { exp: now + ADSB_CACHE_TTL_MS, payload: emptyPayload });

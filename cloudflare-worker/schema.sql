@@ -2,3 +2,12 @@ CREATE TABLE IF NOT EXISTS families (
   fid TEXT PRIMARY KEY,
   state TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS last_fix (
+  callsign TEXT PRIMARY KEY,
+  lat REAL NOT NULL,
+  lon REAL NOT NULL,
+  alt_ft INTEGER,
+  gs_kt REAL,
+  ts INTEGER NOT NULL
+);

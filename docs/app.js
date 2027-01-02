@@ -6,6 +6,7 @@ const NO_ADSB_AIRPORTS = new Set(["LOS", "ACC", "DSS", "DKR", "ABJ", "ROB", "FNA
 let cfAdsbCooldownUntil = 0;
 let lastSeenNearDest = { key: "", ts: 0 };
 let statusCache = {}; // keyed by legKey -> { ts, data }
+let serverLastFix = {}; // keyed by callsign -> { lat, lon, alt_ft, gs_kt, ts } from Worker D1
 const STATUS_POLL_MS = 15 * 60 * 1000; // max 1 flight-status API call per 15 min per leg
 
 let activeFacts = (window.GENERAL_PILOT_FACTS || []).slice();
@@ -375,6 +376,16 @@ function saveAirborneMem(legKey, data) {
   try {
     localStorage.setItem(AIRBORNE_MEM_KEY, JSON.stringify({ key: legKey, ts: Math.floor(Date.now() / 1000), ...data }));
   } catch {}
+}
+
+function getBestAirborneMem(legKey, callsign, minDepUtc, dInfo) {
+  const local = loadAirborneMem(legKey);
+  const srv = serverLastFix[callsign];
+  if (srv && srv.ts >= (minDepUtc - 1800) && (!local || local.source !== "adsb" || srv.ts > local.ts)) {
+    const distD = dInfo ? haversineMiles(srv.lat, srv.lon, dInfo.lat, dInfo.lon) : null;
+    return { key: legKey, ts: srv.ts, lat: srv.lat, lon: srv.lon, alt_ft: srv.alt_ft, gs_kt: srv.gs_kt, distD, source: "adsb" };
+  }
+  return local;
 }
 
 function isGateReturnStatus(st, oInfo, dInfo) {
@@ -799,6 +810,9 @@ async function fetchAdsb(callsign) {
     }
     const parsed = parseAdsbAc(cf.data, callsign);
     if (parsed) return parsed;
+    if (cf.data && cf.data.last_fix && cf.data.last_fix.lat != null) {
+      serverLastFix[callsign] = cf.data.last_fix;
+    }
     if (cf.data && cf.data.upstream_limited) {
       cfAdsbCooldownUntil = Date.now() + 3 * 60 * 1000;
       return tryVercel();
@@ -1031,8 +1045,8 @@ async function load(force = false) {
         const near = nearestAirportCode(adsb.lat, adsb.lon, 25);
         if (near && near !== customFlight.dest) origCode = near;
       }
-      let depUtc = customFlight.created_utc - 600;
-      let statusArrUtc = null;
+      let depUtc = customFlight.dep_utc || (customFlight.created_utc - 600);
+      let statusArrUtc = customFlight.arr_utc || null;
       if (!adsb) {
         const st = await fetchFlightStatus(customFlight.flight, cfKey);
         if (st && st.enabled) {
@@ -1041,8 +1055,8 @@ async function load(force = false) {
           const stDep = st.dep_actual_utc || st.dep_estimated_utc;
           const stArr = st.arr_estimated_utc || st.arr_actual_utc;
           const stEnRoute = (st.status === "en-route" || st.status === "active");
-          if (stDep && (!stEnRoute || stDep <= nowSec + 1800)) depUtc = stDep;
-          if (stArr && (!stEnRoute || (stArr > depUtc && (stArr - depUtc) <= 22 * 3600))) statusArrUtc = stArr;
+          if (stDep && !customFlight.dep_utc && (!stEnRoute || stDep <= nowSec + 1800)) depUtc = stDep;
+          if (stArr && !customFlight.arr_utc && (!stEnRoute || (stArr > depUtc && (stArr - depUtc) <= 22 * 3600))) statusArrUtc = stArr;
         }
       }
       const oInfo = origCode ? airportInfo(origCode) : (adsb ? { city: "En Route", lat: adsb.lat, lon: adsb.lon, tz: cfg.homeTz } : airportInfo(cfg.homeIata));
@@ -1081,7 +1095,7 @@ async function load(force = false) {
           subline = `Live radar (unscheduled flight) • Flying to ${dInfo.city}`;
         }
       } else {
-        let airMem = loadAirborneMem(cfKey);
+        let airMem = getBestAirborneMem(cfKey, customFlight.callsign, depUtc, dInfo);
         const gateReturn = isGateReturnStatus(flightStatus, oInfo, dInfo);
         const isNoAdsbOrigin = Boolean(origCode && NO_ADSB_AIRPORTS.has(origCode));
         const isLongHaulEnRoute = estMiles >= 2500 && (nowSec - depUtc) >= 2700 && (!flightStatus || !flightStatus.arr_actual_utc);
@@ -1179,7 +1193,7 @@ async function load(force = false) {
                 subline = `Live radar • Flying to ${leg.dest_city}`;
               }
             } else {
-              let airMem = loadAirborneMem(legKey);
+              let airMem = getBestAirborneMem(legKey, leg.callsign, leg.dep_utc, dInfo);
               const isNoAdsbOrigin = NO_ADSB_AIRPORTS.has(leg.origin);
               const isLongHaul = legDurSec >= 5 * 3600;
               const secsPastDep = nowSec - leg.dep_utc;
@@ -1772,7 +1786,7 @@ function renderAll(d, force) {
       <div><strong>${u.summary}</strong><div class="leg-meta">${u.start_str}${u.end_str !== u.start_str ? " – " + u.end_str : ""}${u.leg_count ? " • " + u.leg_count + " legs" : ""}</div></div>
       <div class="leg-meta">${u.kind.toUpperCase()}</div>
     </div>`).join("") || '<div class="leg-meta">Nothing scheduled.</div>';
-  document.getElementById("pFooter").textContent = `Updated ${d.updated_at} • v30 • Auto-refreshes every 5s near airports / 15s in cruise (60s on ground) • Live ADS-B via adsb.lol / adsb.fi`;
+  document.getElementById("pFooter").textContent = `Updated ${d.updated_at} • v31 • Auto-refreshes every 5s near airports / 15s in cruise (60s on ground) • Live ADS-B via adsb.lol / adsb.fi`;
 
   // Map
   const mapWrap = document.getElementById("mapWrap");
@@ -2063,8 +2077,26 @@ async function saveCustomFlight() {
   if (orig && orig.length !== 3) { statusEl.textContent = "⚠️ Origin must be a 3-letter airport code (or leave blank)."; return; }
   const nowSec = Math.floor(Date.now() / 1000);
   const expSec = nowSec + 16 * 3600;
-  const payloadObj = { flight: parsed.flight, callsign: parsed.callsign, dest, orig: orig || "", created_utc: nowSec, expires_utc: expSec };
-  statusEl.textContent = "Encrypting & starting live tracking...";
+  statusEl.textContent = "Looking up flight & starting live tracking...";
+  let lockedOrig = orig || "", lockedDep = null, lockedArr = null;
+  try {
+    const stRes = await fetch(`${WORKER_URL}/status?flight=${encodeURIComponent(parsed.flight)}`);
+    if (stRes.ok) {
+      const st = await stRes.json();
+      if (st && st.enabled) {
+        if (!lockedOrig && st.dep_iata) lockedOrig = st.dep_iata;
+        const oInf = lockedOrig ? airportInfo(lockedOrig) : null;
+        const dInf = airportInfo(dest);
+        if (!isGateReturnStatus(st, oInf, dInf)) {
+          const stDep = st.dep_actual_utc || st.dep_estimated_utc;
+          const stArr = st.arr_estimated_utc || st.arr_actual_utc;
+          if (stDep && Math.abs(nowSec - stDep) <= 18 * 3600) lockedDep = stDep;
+          if (stArr && lockedDep && stArr > lockedDep && (stArr - lockedDep) <= 22 * 3600) lockedArr = stArr;
+        }
+      }
+    }
+  } catch {}
+  const payloadObj = { flight: parsed.flight, callsign: parsed.callsign, dest, orig: lockedOrig, created_utc: nowSec, expires_utc: expSec, dep_utc: lockedDep, arr_utc: lockedArr };
   const enc = await encryptNoteText(JSON.stringify(payloadObj));
   const r = await fetch(`${WORKER_URL}/custom-flight?fid=${familyId}`, {
     method: "POST",
