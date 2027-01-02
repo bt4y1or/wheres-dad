@@ -387,6 +387,17 @@ function isGateReturnStatus(st, oInfo, dInfo) {
   return miles > 150 && (arrT - depT) < minPossibleSec * 0.65;
 }
 
+function estimateOceanicArrivalUtc(airMem, oInfo, dInfo, depUtc, schedArrUtc, preferPhysics = false) {
+  if (airMem && airMem.source === "adsb" && airMem.distD != null) {
+    const etaMph = (airMem.gs_kt && airMem.gs_kt >= 250) ? (airMem.gs_kt * 1.15078) : 500;
+    const physArr = airMem.ts + Math.round((airMem.distD / etaMph) * 3600) + 900; // +15m descent/approach
+    if (preferPhysics || !schedArrUtc || physArr > schedArrUtc + 900) return physArr;
+  }
+  if (schedArrUtc) return schedArrUtc;
+  const miles = (oInfo && dInfo) ? haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon) : 1500;
+  return depUtc + Math.max(2400, Math.round((miles / 500) * 3600) + 1500);
+}
+
 async function fetchFlightStatus(flightIata, legKey) {
   const c = statusCache[legKey];
   if (c && (Date.now() - c.ts) < STATUS_POLL_MS) return c.data;
@@ -1021,17 +1032,19 @@ async function load(force = false) {
         if (near && near !== customFlight.dest) origCode = near;
       }
       let depUtc = customFlight.created_utc - 600;
-      let arrUtc = customFlight.created_utc + 14400;
+      let statusArrUtc = null;
       if (!adsb) {
         const st = await fetchFlightStatus(customFlight.flight, cfKey);
         if (st && st.enabled) {
           flightStatus = st;
           if (!origCode && st.dep_iata) origCode = st.dep_iata;
           if (st.dep_actual_utc || st.dep_estimated_utc) depUtc = st.dep_actual_utc || st.dep_estimated_utc;
-          if (st.arr_estimated_utc || st.arr_actual_utc) arrUtc = st.arr_estimated_utc || st.arr_actual_utc;
+          if (st.arr_estimated_utc || st.arr_actual_utc) statusArrUtc = st.arr_estimated_utc || st.arr_actual_utc;
         }
       }
       const oInfo = origCode ? airportInfo(origCode) : (adsb ? { city: "En Route", lat: adsb.lat, lon: adsb.lon, tz: cfg.homeTz } : airportInfo(cfg.homeIata));
+      const estMiles = haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon);
+      const arrUtc = statusArrUtc || (depUtc + Math.max(2400, Math.round((estMiles / 500) * 3600) + 1500));
       const cLeg = {
         flight: customFlight.flight, callsign: customFlight.callsign, deadhead: false, custom: true,
         origin: origCode || "LIVE", origin_city: oInfo.city, dest: customFlight.dest, dest_city: dInfo.city,
@@ -1092,7 +1105,7 @@ async function load(force = false) {
           const refLat = airMem.lat != null ? airMem.lat : oInfo.lat;
           const refLon = airMem.lon != null ? airMem.lon : oInfo.lon;
           const refTs = airMem.source === "adsb" ? airMem.ts : (airMem.dep_actual_utc || depUtc);
-          const targetArr = airMem.arr_est_utc || arrUtc;
+          const targetArr = estimateOceanicArrivalUtc(airMem, oInfo, dInfo, depUtc, airMem.arr_est_utc || statusArrUtc, true);
           const frac = Math.max(0.02, Math.min(0.95, (nowSec - refTs) / Math.max(300, targetArr - refTs)));
           const [eLat, eLon] = greatCirclePoint(refLat, refLon, dInfo.lat, dInfo.lon, frac);
           const eHeading = bearingDeg(eLat, eLon, dInfo.lat, dInfo.lon);
@@ -1208,7 +1221,7 @@ async function load(force = false) {
                 const refLat = (airMem && airMem.lat != null) ? airMem.lat : oInfo.lat;
                 const refLon = (airMem && airMem.lon != null) ? airMem.lon : oInfo.lon;
                 const refTs = (airMem && airMem.source === "adsb") ? airMem.ts : ((airMem && airMem.dep_actual_utc) || leg.dep_utc);
-                const targetArr = (airMem && airMem.arr_est_utc) || leg.arr_utc;
+                const targetArr = estimateOceanicArrivalUtc(airMem, oInfo, dInfo, leg.dep_utc, (airMem && airMem.arr_est_utc) || leg.arr_utc, false);
                 const frac = Math.max(0.02, Math.min(0.95, (nowSec - refTs) / Math.max(300, targetArr - refTs)));
                 const [eLat, eLon] = greatCirclePoint(refLat, refLon, dInfo.lat, dInfo.lon, frac);
                 const eHeading = bearingDeg(eLat, eLon, dInfo.lat, dInfo.lon);

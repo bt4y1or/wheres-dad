@@ -161,15 +161,16 @@ export default {
         if (!r.ok) return json({ enabled: true, status: "unknown" }, 200);
         const d = await r.json();
         const resp = (d && d.response) || null;
+        const delaySec = ((resp && resp.dep_delayed) || 0) * 60;
         const payload = resp ? {
           enabled: true,
           status: resp.status || "unknown",
           dep_iata: resp.dep_iata || null,
           arr_iata: resp.arr_iata || null,
           dep_delayed: resp.dep_delayed || 0,
-          dep_estimated_utc: resp.dep_estimated_ts || null,
+          dep_estimated_utc: resp.dep_estimated_ts || (resp.dep_time_ts ? resp.dep_time_ts + delaySec : null),
           dep_actual_utc: resp.dep_actual_ts || null,
-          arr_estimated_utc: resp.arr_estimated_ts || null,
+          arr_estimated_utc: resp.arr_estimated_ts || (resp.arr_time_ts ? resp.arr_time_ts + delaySec : null),
           arr_actual_utc: resp.arr_actual_ts || null,
           dep_gate: resp.dep_gate || null,
           arr_gate: resp.arr_gate || null,
