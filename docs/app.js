@@ -1096,8 +1096,13 @@ async function load(force = false) {
           const frac = Math.max(0.02, Math.min(0.95, (nowSec - refTs) / Math.max(300, targetArr - refTs)));
           const [eLat, eLon] = greatCirclePoint(refLat, refLon, dInfo.lat, dInfo.lon, frac);
           const eHeading = bearingDeg(eLat, eLon, dInfo.lat, dInfo.lon);
+          const remMiles = haversineMiles(eLat, eLon, dInfo.lat, dInfo.lon);
+          const totMiles = haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon);
+          const pct = (origCode && totMiles > 10)
+            ? Math.max(2, Math.min(95, Math.round(((totMiles - remMiles) / totMiles) * 100)))
+            : Math.round(frac * 100);
           estimatedPos = {
-            lat: eLat, lon: eLon, heading: eHeading, pct: Math.round(frac * 100),
+            lat: eLat, lon: eLon, heading: eHeading, pct,
             mins_left: Math.max(1, Math.round((targetArr - nowSec) / 60)), reason: "oceanic",
             last_live_str: airMem.source === "adsb" ? fmtInTz(airMem.ts, cfg.homeTz, { hour: "numeric", minute: "2-digit", hour12: true }) : null,
           };
