@@ -1081,8 +1081,9 @@ async function load(force = false) {
         let airMem = loadAirborneMem(cfKey);
         const gateReturn = isGateReturnStatus(flightStatus, oInfo, dInfo);
         const isNoAdsbOrigin = Boolean(origCode && NO_ADSB_AIRPORTS.has(origCode));
-        if (!gateReturn && !airMem && isNoAdsbOrigin && flightStatus && (flightStatus.status === "en-route" || flightStatus.status === "active")) {
-          saveAirborneMem(cfKey, { lat: oInfo.lat, lon: oInfo.lon, distD: haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon), source: "status", dep_actual_utc: depUtc, arr_est_utc: arrUtc });
+        const isLongHaulEnRoute = estMiles >= 2500 && (nowSec - depUtc) >= 2700 && (!flightStatus || !flightStatus.arr_actual_utc);
+        if (!gateReturn && !airMem && (isNoAdsbOrigin || isLongHaulEnRoute) && flightStatus && (flightStatus.status === "en-route" || flightStatus.status === "active")) {
+          saveAirborneMem(cfKey, { lat: oInfo.lat, lon: oInfo.lon, distD: estMiles, source: "status", dep_actual_utc: depUtc, arr_est_utc: statusArrUtc || arrUtc });
           airMem = loadAirborneMem(cfKey);
         }
         sawNearDest = (lastSeenNearDest.key === cfKey);
@@ -1190,7 +1191,7 @@ async function load(force = false) {
                   gateReturn = isGateReturnStatus(st, oInfo, dInfo);
                   if (gateReturn) {
                     flightStatus = { ...st, status: "gate_return" };
-                  } else if (isNoAdsbOrigin && (st.status === "en-route" || st.status === "active")) {
+                  } else if ((isNoAdsbOrigin || (isLongHaul && secsPastDep >= 2700 && !st.arr_actual_utc)) && (st.status === "en-route" || st.status === "active")) {
                     const depTs = st.dep_actual_utc || leg.dep_utc;
                     saveAirborneMem(legKey, { lat: oInfo.lat, lon: oInfo.lon, distD: haversineMiles(oInfo.lat, oInfo.lon, dInfo.lat, dInfo.lon), source: "status", dep_actual_utc: depTs, arr_est_utc: st.arr_estimated_utc || leg.arr_utc });
                     airMem = loadAirborneMem(legKey);
